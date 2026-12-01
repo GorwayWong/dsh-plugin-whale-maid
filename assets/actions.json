@@ -1,0 +1,119 @@
+[
+  {
+    "id": "idle",
+    "view": "front",
+    "frames": 4,
+    "fps": 4,
+    "loops": 0,
+    "story": "微呼吸、头顶弯曲呆毛轻颤、双侧鲸鳍微扇、背后大鲸尾左右慢摆、第 3 帧自然眨眼。",
+    "bubble": "陪你一会儿"
+  },
+  {
+    "id": "sleep",
+    "view": "side",
+    "frames": 4,
+    "fps": 2,
+    "loops": 0,
+    "story": "蜷身趴在浅蓝鲸鱼抱枕上闭眼轻鼾，鲸尾轻轻搭在身侧，头顶循环飘起像素 `Zzz`。",
+    "bubble": "Zzz"
+  },
+  {
+    "id": "thinking",
+    "view": "front",
+    "frames": 4,
+    "fps": 5,
+    "loops": 0,
+    "story": "歪头右手托腮、大眼向上看，呆毛轻微打转，头顶浮现半透明像素气泡与小蓝鲸/省略号。",
+    "bubble": "想一想…"
+  },
+  {
+    "id": "search_files",
+    "view": "front",
+    "frames": 4,
+    "fps": 7,
+    "loops": 0,
+    "story": "双手捧着厚实的深蓝书本/档案夹快速翻页，飞起 1–2 片迷你白纸页，呆毛兴奋上翘。",
+    "bubble": "翻找中"
+  },
+  {
+    "id": "search_web",
+    "view": "side",
+    "frames": 4,
+    "fps": 6,
+    "loops": 0,
+    "story": "身体前倾凑近迷你像素台式机显示器（蓝光屏），右手举起金框放大镜在屏幕前左右扫描，鲸尾专注轻晃。",
+    "bubble": "看看网页"
+  },
+  {
+    "id": "write_code",
+    "view": "side",
+    "frames": 4,
+    "fps": 8,
+    "loops": 0,
+    "story": "在原造型上临时戴一副迷你金框圆眼镜，端坐像素电脑桌前双手飞速敲机械键盘，屏幕映出滚动绿色/天蓝代码微光，双侧鲸鳍随节奏轻颤。",
+    "bubble": "敲敲键盘"
+  },
+  {
+    "id": "write_docs",
+    "view": "side",
+    "frames": 4,
+    "fps": 6,
+    "loops": 0,
+    "story": "伏案于摊开的像素笔记本前，右手持天蓝羽毛笔沙沙书写，笔尖泛起细碎金星微光。",
+    "bubble": "记下来了"
+  },
+  {
+    "id": "run_command",
+    "view": "front",
+    "frames": 4,
+    "fps": 7,
+    "loops": 0,
+    "story": "面对悬浮的像素黑色终端窗与跳动绿色进度条，双手紧张抱住翘到身前的大鲸尾眨眼张望。",
+    "bubble": "运行中"
+  },
+  {
+    "id": "git_ops",
+    "view": "side",
+    "frames": 4,
+    "fps": 6,
+    "loops": 0,
+    "story": "抱起绑着天蓝丝带的像素纸箱递给旁边游过的迷你蓝鲸邮差。",
+    "bubble": "打包出发"
+  },
+  {
+    "id": "success",
+    "view": "front",
+    "frames": 6,
+    "fps": 8,
+    "loops": 1,
+    "story": "高举双手开心蹦跳、眼冒像素金星、双侧鲸鳍欢快拍动、空中飘落天蓝与金色小彩带。",
+    "bubble": "完成啦！"
+  },
+  {
+    "id": "error",
+    "view": "front",
+    "frames": 4,
+    "fps": 8,
+    "loops": 2,
+    "story": "惊慌双手抱头微向后仰、呆毛炸成闪电状、头顶亮起红叹号 `#E85D75`、身旁迷你显示器冒出像素小烟圈。",
+    "bubble": "遇到问题"
+  },
+  {
+    "id": "interact_pet",
+    "view": "front",
+    "frames": 4,
+    "fps": 8,
+    "loops": 1,
+    "story": "点击摸头时眯成弯弯笑眼、腮红加深、头顶冒粉色像素小爱心；鼠标拖拽时被拎住头顶弯曲呆毛或后领悬空、双脚玛丽珍鞋轻轻晃动、鲸尾一甩一甩。",
+    "bubble": "♡"
+  },
+  {
+    "id": "interact_drag",
+    "view": "front",
+    "frames": 4,
+    "fps": 8,
+    "loops": 0,
+    "story": "点击摸头时眯成弯弯笑眼、腮红加深、头顶冒粉色像素小爱心；鼠标拖拽时被拎住头顶弯曲呆毛或后领悬空、双脚玛丽珍鞋轻轻晃动、鲸尾一甩一甩。",
+    "bubble": "轻一点"
+  }
+]

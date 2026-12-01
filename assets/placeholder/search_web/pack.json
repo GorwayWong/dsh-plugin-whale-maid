@@ -1,0 +1,12 @@
+{
+  "id": "search_web",
+  "view": "side",
+  "frames": 4,
+  "fps": 6,
+  "loops": 0,
+  "story": "身体前倾凑近迷你像素台式机显示器（蓝光屏），右手举起金框放大镜在屏幕前左右扫描，鲸尾专注轻晃。",
+  "bubble": "看看网页",
+  "origin": "placeholder",
+  "sha256": "2e48cd32e8a7b5386c1ee39c251c0b486669d7f1408713837431467946a26943",
+  "revision": "736293fc7c34"
+}

@@ -1,0 +1,12 @@
+{
+  "id": "run_command",
+  "view": "front",
+  "frames": 4,
+  "fps": 7,
+  "loops": 0,
+  "story": "面对悬浮的像素黑色终端窗与跳动绿色进度条，双手紧张抱住翘到身前的大鲸尾眨眼张望。",
+  "bubble": "运行中",
+  "origin": "placeholder",
+  "sha256": "e41f3f8f02e09cd6d384662101d4c5b9adf724cb46d9d37edd53ab6144f3e1a1",
+  "revision": "b27627491a71"
+}
