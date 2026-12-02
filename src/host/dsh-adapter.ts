@@ -65,6 +65,7 @@ interface Context {
       e: {
         type: string
         data: {
+          id?: string
           reason?: { kind: string }
           source?: { kind?: string; name?: string }
         }
@@ -348,6 +349,11 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       )
     })
     ctx.on('session/event', (session, e) => {
+      if (e.type === 'approval/asked' || e.type === 'approval/decided') {
+        if (typeof e.data.id === 'string')
+          engine.approval(engine.session(session.id), e.data.id, e.type === 'approval/asked')
+        return
+      }
       if (e.type === 'user/message') {
         const origin = e.data.source
         if (
@@ -539,6 +545,10 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
           return new Response(null, { status: 415 })
         const a = (await req.json()) as Record<string, unknown>
         switch (a.op) {
+          case 'dismiss-notice':
+            if (typeof a.id !== 'string') throw Error('无效提醒')
+            engine.dismissResult(a.id)
+            break
           case 'preview':
             engine.preview(String(a.id))
             break

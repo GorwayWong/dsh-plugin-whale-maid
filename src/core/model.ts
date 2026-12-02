@@ -1,4 +1,9 @@
 import actions from '../../assets/actions.json'
+export type NoticeKind = 'approval' | 'question' | 'completed' | 'failed'
+export interface WorkNotice {
+  id: string
+  kind: NoticeKind
+}
 export interface ActionSpec {
   id: string
   view: string

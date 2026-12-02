@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Player, prefs, setPrefs } from './pet/Pet'
+import { ActionPreview, prefs, setPrefs } from './pet/Pet'
 import type { ActionSpec, Pack } from '../core/model'
 export type Call = (
   path: string,
@@ -101,7 +101,7 @@ export function Settings({ call }: { call: Call }) {
                   update(v)
                 }}
               />
-              {k === 'bubbles' ? '像素气泡' : '8-bit 音效'}
+              {k === 'bubbles' ? '工作提醒气泡' : '8-bit 音效'}
             </label>
           ))}
         </div>
@@ -109,7 +109,14 @@ export function Settings({ call }: { call: Call }) {
       <section>
         <h3>动作图鉴</h3>
         <div style={controls}>
-          {pack && <Player pack={pack} scale={2} />}
+          {pack && (
+            <ActionPreview
+              key={pack.id}
+              pack={pack}
+              idle={packs.find((p) => p.id === 'idle')}
+              scale={2}
+            />
+          )}
           <select
             aria-label="预览动作"
             value={id}

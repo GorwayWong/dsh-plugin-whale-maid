@@ -129,3 +129,52 @@ it('本机流仅接受启动令牌，事件中没有令牌或宿主目录', asyn
     await rm(home, { recursive: true, force: true })
   }
 })
+
+it('工作提醒跨越休眠，待办处理后收起，结果逐条确认', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  const turn = { eventType: 'turn' as const, sessionId: 'one' }
+  const tool = { eventType: 'tool' as const, sessionId: 'one', toolName: 'ask_user_question' }
+  try {
+    engine.preview('success')
+    engine.event({ ...turn, status: 'start' })
+    expect(engine.snapshot().notice).toBeNull()
+    engine.approval('one', 'a', true)
+    engine.approval('two', 'a', false)
+    expect(engine.snapshot().notice?.kind).toBe('approval')
+    engine.approval('one', 'a', false)
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...tool, status: 'start' }, 'q')
+    expect(engine.snapshot().notice?.kind).toBe('question')
+    engine.event({ ...tool, status: 'end' }, 'q')
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...turn, status: 'end' })
+    expect(engine.snapshot().notice?.kind).toBe('completed')
+    const completed = engine.snapshot().notice!
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    expect(engine.snapshot().notice).toEqual(completed)
+    engine.event({ ...turn, status: 'start' })
+    engine.event({ ...turn, status: 'error' })
+    engine.event({ ...turn, status: 'cancel' })
+    engine.approval('two', 'a', true)
+    engine.event({ ...tool, status: 'start' }, 'q2')
+    vi.advanceTimersByTime(60 * 60 * 1000)
+    const approval = engine.snapshot().notice!
+    expect(approval.kind).toBe('approval')
+    engine.dismissResult(approval.id)
+    expect(engine.snapshot().notice).toEqual(approval)
+    engine.approval('two', 'a', false)
+    expect(engine.snapshot().notice?.kind).toBe('question')
+    engine.event({ ...tool, status: 'end' }, 'q2')
+    expect(engine.snapshot().notice).toEqual(completed)
+    engine.dismissResult(completed.id)
+    engine.dismissResult(completed.id)
+    const failed = engine.snapshot().notice!
+    expect(failed.kind).toBe('failed')
+    engine.dismissResult(failed.id)
+    expect(engine.snapshot().notice).toBeNull()
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})

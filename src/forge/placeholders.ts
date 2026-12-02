@@ -5,7 +5,8 @@ export function placeholder(a: ActionSpec) {
   const img = blank(a.frames * 64, 64)
   for (let f = 0; f < a.frames; f++) {
     const id = a.id,
-      beat = [0, 1, 0, -1, 0, 1][f],
+      motion = [0, 1, 0, -1, 0, 1][f],
+      beat = id === 'search_web' ? 0 : motion,
       side = a.view === 'side',
       sleep = id === 'sleep'
     let dy =
@@ -281,11 +282,17 @@ export function placeholder(a: ActionSpec) {
       box(3, 49, 17, 2, 10)
     }
     if (id === 'write_code' || id === 'search_web') {
-      const x = id === 'write_code' ? 23 : 14 + beat
+      const x = id === 'write_code' ? 23 : 14 + 2 * motion
       oval(x, 25, 4, 4, 19)
       oval(x, 25, 3, 3, 7)
       dot(x, 25, 2)
       box(x + 3, 28, 2, 4, 18)
+    }
+    if (id === 'search_web') {
+      box(49, 3, 12, 6, 1)
+      box(50, 4, 10, 4, 12)
+      box(51, 9, 2, 1, 1)
+      for (let i = 0; i < Math.min(f + 1, 3); i++) dot(52 + i * 3, 6, 4)
     }
     if (id === 'git_ops') {
       box(8, 36 - pulse, 16, 13, 18)

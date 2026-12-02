@@ -1,7 +1,11 @@
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile, writeFile, chmod } from 'node:fs/promises'
 import { builtins } from '../src/core/model'
+import originals from '../assets/original/manifest.json'
 await mkdir('lib/assets', { recursive: true })
+for (const [id, entry] of Object.entries(originals)) {
+  await copyFile('assets/original/' + id + '.png', 'lib/assets/' + entry.original)
+}
 for (const a of builtins) {
   const dir = 'assets/builtin/' + a.id
   const meta = JSON.parse(await readFile(dir + '/pack.json', 'utf8'))

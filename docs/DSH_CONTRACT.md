@@ -22,6 +22,12 @@
 - `packages/client/connection/src/rpc.ts` 的 `ConnectionFetchRoute` 明确将精确 Fetch 路由限定给 Owner。伴侣走单独的本机令牌校验。Web 热重载用等待版本变化的请求，后台没有动画帧轮询。
 - DSH 工具参数中 `packages/fs/tool-fs/src/apply-patch.ts` 使用 `input`，`write.ts`、`edit.ts` 使用 `file_path`；`packages/shell/tool-bash/src/index.ts` 的前台结果包含 `exitCode`。Host 仅使用这些字段做分类。
 
+## 工作提醒气泡
+
+审批使用会话事件 `approval/asked` 与 `approval/decided` 配对，选择或补充输入使用 `ask_user_question` 的工具执行和结果事件。只有 `turn/end` 的 `completed` 显示完成，`error` 和 `blocked` 提示本轮遇到问题。普通工具、动作预览、拖动、点击和待机保持安静。工作提醒持续显示。审批和问题在处理完或回合结束时收起；完成或出错提醒由用户点 × 关闭。Host 在运行期间保留未读结果，同类提醒按到达顺序显示，待处理事项优先。网页与本机伴侣共享关闭状态。
+
+DSH 的 `assistant/message` 包含模型输出。同一回合也可能包含中间回复和工具调用。当前桌宠订阅整个 Host 的状态，向客户端发送提醒标识与类别，完整结果在原会话中查看。如果要展示回复摘录，应先将桌宠绑定到接收者选定的会话，再读取已完成回合的最终文本。
+
 ## 本次验收
 
 | 门禁 | 实际检查 | 结果 |

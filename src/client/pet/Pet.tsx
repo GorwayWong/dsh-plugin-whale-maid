@@ -1,5 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react'
-import type { Pack } from '../../core/model'
+import React, {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import type { Pack, WorkNotice } from '../../core/model'
+import { artworkUrl, interactionClip } from '../artwork'
+import { prepareWebSearch, isWebSearchArtwork } from './search-web'
+import { prepareSleep, isSleepArtwork } from './sleep'
+
 export type Preferences = { scale: 2 | 3 | 4; bubbles: boolean; sound: boolean }
 const defaultPrefs: Preferences = { scale: 3, bubbles: true, sound: false }
 export function stored<T>(key: string, fallback: T): T {
@@ -30,37 +40,110 @@ export function Player({
   pack,
   scale,
   hit = false,
+  playback = 0,
+  onComplete,
+  warmPacks,
   ...events
 }: {
   pack: Pack
   scale: number
   hit?: boolean
+  playback?: number
+  onComplete?: () => void
+  warmPacks?: Pack[]
 } & React.CanvasHTMLAttributes<HTMLCanvasElement>) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const target = useRef<HTMLCanvasElement>(null)
+  const source = artworkUrl(pack.id, pack.url)
+  const original = source !== pack.url
+  const size = 64 * scale
+  const warm = useRef(new Map<string, HTMLImageElement>())
   useEffect(() => {
+    const cache = warm.current
+    const urls = new Set<string>()
+    for (const p of warmPacks ?? []) {
+      if (!['idle', 'interact_pet', 'interact_drag'].includes(p.id)) continue
+      const url = artworkUrl(p.id, p.url)
+      urls.add(url)
+      if (cache.has(url)) continue
+      const img = new Image()
+      img.src = url
+      cache.set(url, img)
+    }
+    for (const url of cache.keys()) if (!urls.has(url)) cache.delete(url)
+  }, [warmPacks])
+  const held = pack.id === 'interact_drag'
+  const wrapper = useRef<HTMLDivElement>(null)
+  const wasHeld = useRef(false)
+  useLayoutEffect(() => {
+    const released = wasHeld.current && !held
+    wasHeld.current = held
+    if (
+      (!held && !released) ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    )
+      return
+    const movement = held
+      ? wrapper.current?.animate?.(
+          [
+            { transform: 'rotate(0deg)' },
+            { transform: 'rotate(1.5deg)' },
+            { transform: 'rotate(0deg)' },
+          ],
+          { duration: 800, iterations: Infinity, easing: 'ease-in-out' },
+        )
+      : wrapper.current?.animate?.(
+          [{ transform: 'translateY(-3px)' }, { transform: 'translateY(0)' }],
+          { duration: 110, easing: 'ease-out' },
+        )
+    return () => movement?.cancel()
+  }, [held])
+  useLayoutEffect(() => {
     const canvas = ref.current!,
-      ctx = canvas.getContext('2d', { willReadFrequently: hit })
+      ctx = canvas.getContext('2d')
     if (!ctx) return
+    const mask = target.current?.getContext('2d', { willReadFrequently: true })
     let timer: ReturnType<typeof setTimeout>,
       dead = false,
       frame = 0,
       ready = false
-    const img = new Image()
+    const cached = warm.current.get(source)
+    const img = cached ?? new Image()
+    const clip = interactionClip(source)
+    let drawScene:
+      ((ctx: CanvasRenderingContext2D, frame: number) => void) | undefined
     function draw() {
       clearTimeout(timer)
-      if (
-        dead ||
-        !ready ||
-        document.hidden ||
-        !ctx ||
-        (pack.loops && frame >= pack.loops * pack.frames)
-      )
+      if (dead || !ready || document.hidden || !ctx) return
+      if (pack.loops && frame >= pack.loops * pack.frames) {
+        onComplete?.()
         return
-      ctx.imageSmoothingEnabled = false
-      ctx.clearRect(0, 0, 64, 64)
-      ctx.drawImage(img, (frame % pack.frames) * 64, 0, 64, 64, 0, 0, 64, 64)
-      if (hit) {
-        const rgba = ctx.getImageData(0, 0, 64, 64).data,
+      }
+      const w = canvas.width
+      const h = canvas.height
+      ctx.imageSmoothingEnabled = original
+      ctx.clearRect(0, 0, w, h)
+      const index = clip
+        ? clip.frames[frame % clip.frames.length]
+        : frame % pack.frames
+      const zoom = clip?.scale ?? 1
+      if (drawScene) drawScene(ctx, frame)
+      else
+        ctx.drawImage(
+          img,
+          index * w,
+          0,
+          w,
+          h,
+          (w - w * zoom) / 2,
+          ((h - h * zoom) * 58) / 64,
+          w * zoom,
+          h * zoom,
+        )
+      if (mask && target.current) {
+        mask.clearRect(0, 0, 64, 64)
+        mask.drawImage(canvas, 0, 0, 64, 64)
+        const rgba = mask.getImageData(0, 0, 64, 64).data,
           paths: string[] = []
         for (let y = 0; y < 64; y++) {
           let x = 0
@@ -86,42 +169,168 @@ export function Player({
             )
           }
         }
-        canvas.style.clipPath = 'path("' + paths.join(' ') + '")'
+        target.current.style.clipPath = 'path("' + paths.join(' ') + '")'
       }
       frame++
-      if (!pack.loops || frame < pack.loops * pack.frames)
+      if (
+        !clip?.hold &&
+        (!pack.loops || frame < pack.loops * pack.frames || onComplete)
+      )
         timer = setTimeout(draw, 1000 / pack.fps)
     }
-    img.onload = () => {
+    const loaded = () => {
+      if (dead) return
+      canvas.width = original ? img.naturalWidth / pack.frames : 64
+      canvas.height = original ? img.naturalHeight : 64
+      if (original && isWebSearchArtwork(pack.id, source))
+        drawScene = prepareWebSearch(img)
+      if (original && isSleepArtwork(pack.id, source))
+        drawScene = prepareSleep(img)
       ready = true
       draw()
     }
-    img.src = pack.url
+    img.onerror = () => onComplete?.()
+    img.onload = loaded
+    if (cached && img.complete && img.naturalWidth) loaded()
+    else if (!cached || img.complete) img.src = source
     document.addEventListener('visibilitychange', draw)
     return () => {
       dead = true
       clearTimeout(timer)
-      img.onload = null
+      img.onerror = img.onload = null
       document.removeEventListener('visibilitychange', draw)
     }
-  }, [pack.url, pack.frames, pack.fps, pack.loops, hit, scale])
+  }, [
+    source,
+    original,
+    pack.id,
+    pack.frames,
+    pack.fps,
+    pack.loops,
+    hit,
+    held,
+    scale,
+    playback,
+    onComplete,
+  ])
   return (
-    <canvas
-      {...events}
-      ref={ref}
-      width={64}
-      height={64}
-      aria-label={pack.bubble}
+    <div
+      ref={wrapper}
       style={{
-        width: 64 * scale,
-        height: 64 * scale,
-        imageRendering: 'pixelated',
-        display: 'block',
-        pointerEvents: hit ? 'auto' : 'none',
-        touchAction: 'none',
-        cursor: hit ? 'grab' : 'default',
+        transformOrigin: '50% 20%',
+        position: 'relative',
+        width: size,
+        height: size,
+        pointerEvents: 'none',
       }}
+    >
+      <canvas
+        ref={ref}
+        aria-hidden={hit || undefined}
+        aria-label={hit ? undefined : pack.bubble}
+        style={{
+          width: size,
+          height: size,
+          imageRendering: original ? 'auto' : 'pixelated',
+          display: 'block',
+        }}
+      />
+      {hit && (
+        <canvas
+          {...events}
+          ref={target}
+          width={64}
+          height={64}
+          aria-label={pack.bubble}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: size,
+            height: size,
+            opacity: 0,
+            pointerEvents: 'auto',
+            touchAction: 'none',
+            cursor: held ? 'grabbing' : 'grab',
+            clipPath: 'inset(50%)',
+          }}
+        />
+      )}
+    </div>
+  )
+}
+export function ActionPreview({
+  pack,
+  idle,
+  scale,
+}: {
+  pack: Pack
+  idle?: Pack
+  scale: number
+}) {
+  const [resting, setResting] = useState(false)
+  const finish = useCallback(() => setResting(true), [])
+  return (
+    <Player
+      pack={resting && idle ? idle : pack}
+      scale={scale}
+      onComplete={pack.id === 'interact_pet' && !resting ? finish : undefined}
     />
+  )
+}
+
+const messages: Record<WorkNotice['kind'], string> = {
+  approval: '有操作需要审批',
+  question: '请到会话中选择或回复',
+  completed: '模型回复已完成',
+  failed: '本轮执行遇到问题',
+}
+
+function WorkBubble({
+  notice,
+  onDismiss,
+  below,
+}: {
+  notice: WorkNotice
+  onDismiss: (id: string) => Promise<void>
+  below: boolean
+}) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <span
+      role="status"
+      style={{
+        position: 'absolute',
+        ...(below ? { top: '94%' } : { bottom: '94%' }),
+        left: '50%',
+        transform: 'translateX(-50%)',
+        whiteSpace: 'nowrap',
+        background: '#eef3fa',
+        border: '2px solid #2e3e75',
+        padding: '3px 7px',
+        borderRadius: 4,
+      }}
+    >
+      {messages[notice.kind]}
+      {(notice.kind === 'completed' || notice.kind === 'failed') && (
+        <button
+          type="button"
+          aria-label={failed ? '重试关闭提醒' : '关闭提醒'}
+          style={{
+            pointerEvents: 'auto',
+            marginLeft: 4,
+            border: 0,
+            background: 'transparent',
+            color: 'inherit',
+            cursor: 'pointer',
+          }}
+          onClick={() => {
+            void onDismiss(notice.id).catch(() => setFailed(true))
+          }}
+        >
+          {failed ? '重试' : '×'}
+        </button>
+      )}
+    </span>
   )
 }
 function beep() {
@@ -148,15 +357,20 @@ export function Pet({
   packs,
   action,
   desktop = false,
+  notice,
+  onDismiss,
   onMove,
 }: {
   packs: Pack[]
   action: string
+  notice?: WorkNotice | null
+  onDismiss: (id: string) => Promise<void>
   desktop?: boolean
   onMove?: (dx: number, dy: number) => void
 }) {
   const [pref, setPref] = useState(prefs),
     [interaction, setInteraction] = useState(''),
+    [playback, replay] = useState(0),
     [menu, setMenu] = useState(false)
   const [pos, setPos] = useState(() =>
     stored('position', {
@@ -164,43 +378,42 @@ export function Pet({
       y: window.innerHeight - 220,
     }),
   )
-  const dragStarted = useRef(0)
-  function releaseDrag() {
-    clearTimeout(timer.current)
-    timer.current = setTimeout(
-      () => setInteraction(''),
-      Math.max(800, 1200 - (Date.now() - dragStarted.current)),
-    )
-  }
   const gesture = useRef<
-      | { x: number; y: number; px: number; py: number; drag: boolean }
-      | undefined
-    >(undefined),
-    timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    | {
+        pointer: number
+        x: number
+        y: number
+        px: number
+        py: number
+        drag: boolean
+      }
+    | undefined
+  >(undefined)
+  const lastPosition = useRef(pos)
+  const endInteraction = useCallback(() => setInteraction(''), [])
+  const cancelGesture = useCallback(() => {
+    if (gesture.current?.drag && !desktop)
+      remember('position', lastPosition.current)
+    gesture.current = undefined
+    endInteraction()
+  }, [desktop, endInteraction])
   useEffect(() => {
     const fn = () => setPref(prefs())
     window.addEventListener('whale-pet-preferences', fn)
+    window.addEventListener('blur', cancelGesture)
     return () => {
       window.removeEventListener('whale-pet-preferences', fn)
-      clearTimeout(timer.current)
+      window.removeEventListener('blur', cancelGesture)
     }
-  }, [])
-  const pack =
-    packs.find(
-      (p) =>
-        p.id ===
-        (['error', 'success'].includes(action)
-          ? action
-          : interaction || action),
-    ) ?? packs[0]
+  }, [cancelGesture])
+  const pack = packs.find((p) => p.id === (interaction || action)) ?? packs[0]
   if (!pack) return null
   const clamp = (x: number, max: number) =>
     Math.max(0, Math.min(x, max - 64 * pref.scale))
   function pet() {
     setInteraction('interact_pet')
     if (pref.sound) beep()
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => setInteraction(''), 1200)
+    replay((v) => v + 1)
   }
   return (
     <div
@@ -215,40 +428,35 @@ export function Pet({
         font: '13px system-ui',
       }}
     >
-      {pref.bubbles && (
-        <span
-          style={{
-            position: 'absolute',
-            bottom: '94%',
-            left: '48%',
-            whiteSpace: 'nowrap',
-            background: '#eef3fa',
-            border: '2px solid #2e3e75',
-            padding: '3px 7px',
-            borderRadius: 4,
-          }}
-        >
-          {pack.bubble}
-        </span>
+      {pref.bubbles && notice && (
+        <WorkBubble
+          key={notice.id}
+          notice={notice}
+          onDismiss={onDismiss}
+          below={!desktop && clamp(pos.y, innerHeight) < 24}
+        />
       )}
       <Player
         pack={pack}
         scale={pref.scale}
         hit
+        warmPacks={packs}
+        playback={playback}
+        onComplete={interaction === 'interact_pet' ? endInteraction : undefined}
         tabIndex={0}
         role="button"
         onKeyDown={(e) => {
-          if (e.key === 'Enter') pet()
+          if (e.key === 'Enter' && !gesture.current) pet()
         }}
         onContextMenu={(e) => {
           e.preventDefault()
           setMenu(!menu)
         }}
         onPointerDown={(e) => {
-          if (e.button !== 0) return
+          if (e.button !== 0 || gesture.current) return
           setMenu(false)
-          clearTimeout(timer.current)
           gesture.current = {
+            pointer: e.pointerId,
             x: e.screenX,
             y: e.screenY,
             px: clamp(pos.x, innerWidth),
@@ -259,13 +467,14 @@ export function Pet({
         }}
         onPointerMove={(e) => {
           const g = gesture.current
-          if (!g) return
+          if (!g || g.pointer !== e.pointerId) return
           const dx = e.screenX - g.x,
             dy = e.screenY - g.y
           if (!g.drag && Math.hypot(dx, dy) < 4) return
-          if (!g.drag) dragStarted.current = Date.now()
-          g.drag = true
-          setInteraction('interact_drag')
+          if (!g.drag) {
+            g.drag = true
+            setInteraction('interact_drag')
+          }
           if (desktop) {
             onMove?.(dx, dy)
             g.x = e.screenX
@@ -276,19 +485,23 @@ export function Pet({
               y: clamp(g.py + dy, innerHeight),
             }
             setPos(p)
-            remember('position', p)
+            lastPosition.current = p
           }
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
           const g = gesture.current
-          gesture.current = undefined
-          if (!g) return
-          if (g.drag) releaseDrag()
-          else pet()
+          if (!g || g.pointer !== e.pointerId) return
+          if (g.drag) cancelGesture()
+          else {
+            gesture.current = undefined
+            pet()
+          }
         }}
-        onPointerCancel={() => {
-          gesture.current = undefined
-          setInteraction('')
+        onPointerCancel={(e) => {
+          if (gesture.current?.pointer === e.pointerId) cancelGesture()
+        }}
+        onLostPointerCapture={(e) => {
+          if (gesture.current?.pointer === e.pointerId) cancelGesture()
         }}
       />
       {menu && (

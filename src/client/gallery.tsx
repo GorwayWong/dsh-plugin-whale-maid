@@ -1,41 +1,33 @@
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Player } from './pet/Pet'
+import { ActionPreview } from './pet/Pet'
 import type { Pack } from '../core/model'
+import { artworkUrl, interactionClip } from './artwork'
 const packs: Pack[] = JSON.parse(
   document.getElementById('catalog')!.textContent!,
 )
-const names = [
-  '待机',
-  '小憩',
-  '思考',
-  '查找文件',
-  '搜索网页',
-  '写代码',
-  '写文档',
-  '运行命令',
-  'Git 操作',
-  '完成',
-  '出错',
-  '摸头',
-  '拎起',
-]
 function Gallery() {
   const [selected, select] = useState(0),
-    [scale, zoom] = useState(3)
+    [scale, zoom] = useState(3),
+    [playback, replay] = useState(0)
   const pack = packs[selected]
   return (
     <main>
       <header>
         <h1>鲸鱼娘动作图鉴</h1>
-        <span>64 × 64 px · 24 色</span>
+        <span>原画动作预览</span>
       </header>
       <section className="stage">
         <div className="sprite">
-          <Player key={selected} pack={pack} scale={scale} />
+          <ActionPreview
+            key={selected + '-' + playback}
+            pack={pack}
+            idle={packs.find((p) => p.id === 'idle')}
+            scale={scale}
+          />
         </div>
         <div className="detail">
-          <h2>{names[selected]}</h2>
+          <h2>{pack.bubble}</h2>
           <code>{pack.id}</code>
           <p>
             {pack.frames} 帧 · {pack.fps} FPS ·{' '}
@@ -55,21 +47,30 @@ function Gallery() {
         </div>
       </section>
       <nav aria-label="场景动作">
-        {packs.map((p, i) => (
-          <button
-            key={p.id}
-            aria-pressed={i === selected}
-            onClick={() => select(i)}
-          >
-            <span
-              style={{
-                backgroundImage: 'url(' + p.url + ')',
-                backgroundSize: p.frames * 64 + 'px 64px',
+        {packs.map((p, i) => {
+          const source = artworkUrl(p.id, p.url)
+          const thumbnail = interactionClip(source)?.thumbnail ?? 0
+          return (
+            <button
+              key={p.id}
+              aria-pressed={i === selected}
+              onClick={() => {
+                select(i)
+                replay((v) => v + 1)
               }}
-            />
-            {names[i]}
-          </button>
-        ))}
+            >
+              <span
+                style={{
+                  backgroundImage: 'url(' + source + ')',
+                  backgroundPositionX: -thumbnail * 64 + 'px',
+                  imageRendering: source === p.url ? 'pixelated' : 'auto',
+                  backgroundSize: p.frames * 64 + 'px 64px',
+                }}
+              />
+              {p.bubble}
+            </button>
+          )
+        })}
       </nav>
     </main>
   )

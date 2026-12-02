@@ -13,6 +13,11 @@ export async function startCompanion(engine: Engine) {
       res.writeHead(403).end()
       return
     }
+    if (req.method === 'POST' && req.url?.startsWith('/dismiss/')) {
+      engine.dismissResult(req.url.slice('/dismiss/'.length))
+      res.writeHead(204).end()
+      return
+    }
     if (req.url !== '/events' || req.method !== 'GET') {
       res.writeHead(404).end()
       return

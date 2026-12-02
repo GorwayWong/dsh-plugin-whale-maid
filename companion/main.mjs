@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 const dir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'whale-pet'),
   here = dirname(fileURLToPath(import.meta.url))
-let win, latest
+let win, latest, dismissResult
 const stop = new AbortController()
 async function connect() {
   const files = (await readdir(dir)).filter((n) =>
@@ -32,6 +32,13 @@ async function connect() {
         redirect: 'error',
       })
       if (!response.ok) continue
+      dismissResult = async (id) => {
+        const result = await fetch('http://127.0.0.1:' + port + '/dismiss/' + encodeURIComponent(id), {
+          method: 'POST', headers: { Authorization: 'Bearer ' + token },
+          signal: stop.signal, redirect: 'error',
+        })
+        if (!result.ok) throw Error('无法关闭提醒')
+      }
       let pending = ''
       for await (const bytes of response.body) {
         pending += Buffer.from(bytes).toString()
@@ -104,6 +111,11 @@ app
     ipcMain.on('whale:ready', (e) => {
       if (latest && e.sender === win.webContents)
         e.sender.send('whale:frame', latest)
+    })
+    ipcMain.handle('whale:dismiss', (e, id) => {
+      if (e.sender !== win.webContents || typeof id !== 'string' || !dismissResult)
+        throw Error('无法关闭提醒')
+      return dismissResult(id)
     })
     ipcMain.on('whale:pass', (e, v) => {
       if (e.sender === win.webContents)

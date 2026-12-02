@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Pet } from './pet/Pet'
 import { Settings, type Call } from './Settings'
-import type { Pack } from '../core/model'
+import type { Pack, WorkNotice } from '../core/model'
 const call: Call = async (path, data, signal) => {
   const carrier = (
     globalThis as { __DSH_TRANSPORT__?: { fetch?: typeof fetch } }
@@ -21,7 +21,8 @@ const call: Call = async (path, data, signal) => {
 }
 function Overlay() {
   const [packs, setPacks] = useState<Pack[]>([]),
-    [action, setAction] = useState('idle')
+    [action, setAction] = useState('idle'),
+    [notice, setNotice] = useState<WorkNotice | null>(null)
   useEffect(() => {
     const ctrl = new AbortController()
     let timer: ReturnType<typeof setTimeout>,
@@ -41,6 +42,7 @@ function Overlay() {
         }
         after = update.revision
         setAction(update.action)
+        setNotice(update.notice ?? null)
         if (!ctrl.signal.aborted) void poll()
       } catch {
         if (!ctrl.signal.aborted) timer = setTimeout(poll, 1600)
@@ -52,7 +54,12 @@ function Overlay() {
       clearTimeout(timer)
     }
   }, [])
-  return React.createElement(Pet, { packs, action })
+  return React.createElement(Pet, {
+    packs,
+    action,
+    notice,
+    onDismiss: (id: string) => call('action', { op: 'dismiss-notice', id }),
+  })
 }
 interface Slots {
   inject(name: string, fn: () => unknown): void

@@ -1,9 +1,9 @@
-import { randomBytes, createHmac } from 'node:crypto'
+import { randomBytes, createHmac, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ActionRouter, PetFSM, type PetEvent } from '../core/runtime'
-import { builtins, type RenderPack } from '../core/model'
+import { builtins, type WorkNotice, type RenderPack } from '../core/model'
 import type { PackManager } from '../core/packs'
 import { assets } from '../forge/forge'
 export class Engine {
@@ -67,9 +67,37 @@ export class Engine {
     }))
     return this.cached
   }
+  private pending: (WorkNotice & { session: string; call: string })[] = []
+  private results: WorkNotice[] = []
+
+  approval(session: string, call: string, pending: boolean) {
+    this.updateRequest('approval', session, call, pending)
+    this.publish()
+  }
+  private updateRequest(
+    kind: 'approval' | 'question',
+    session: string,
+    call: string,
+    open: boolean,
+  ) {
+    const index = this.pending.findIndex(
+      (n) => n.kind === kind && n.session === session && n.call === call,
+    )
+    if (open && index < 0)
+      this.pending.push({ id: randomUUID(), kind, session, call })
+    if (!open && index >= 0) this.pending.splice(index, 1)
+  }
+  dismissResult(id: string) {
+    // A stale click from another window must never dismiss the next result.
+    if (this.results[0]?.id !== id) return
+    this.results.shift()
+    this.publish()
+  }
   snapshot() {
+    const notice = this.pending[0] ?? this.results[0]
     return {
       action: this.fsm.action,
+      notice: notice ? { id: notice.id, kind: notice.kind } : null,
       revision: this.sequence,
       catalog: this.catalogRevision,
     }
@@ -83,6 +111,17 @@ export class Engine {
   event(e: PetEvent, call = 'turn') {
     const now = Date.now(),
       key = e.sessionId + '/' + call
+    if (e.eventType === 'turn') {
+      if (e.status !== 'start')
+        this.pending = this.pending.filter((n) => n.session !== e.sessionId)
+      if (e.status === 'end' || e.status === 'error')
+        this.results.push({
+          id: randomUUID(),
+          kind: e.status === 'end' ? 'completed' : 'failed',
+        })
+    } else if (e.toolName === 'ask_user_question') {
+      this.updateRequest('question', e.sessionId, call, e.status === 'start')
+    }
     if (e.status === 'start') this.fsm.start(key, this.router.route(e), now)
     else {
       if (e.eventType === 'turn') this.fsm.endSession(e.sessionId, now)
