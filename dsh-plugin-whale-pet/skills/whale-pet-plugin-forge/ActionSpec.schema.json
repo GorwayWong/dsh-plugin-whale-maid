@@ -1,0 +1,52 @@
+{
+  "type": "object",
+  "required": [
+    "id",
+    "view",
+    "frames",
+    "fps",
+    "loops",
+    "story",
+    "bubble"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+    },
+    "view": {
+      "enum": [
+        "front",
+        "side"
+      ]
+    },
+    "frames": {
+      "enum": [
+        4,
+        6
+      ]
+    },
+    "fps": {
+      "type": "integer",
+      "minimum": 2,
+      "maximum": 8
+    },
+    "loops": {
+      "enum": [
+        0,
+        1,
+        2
+      ]
+    },
+    "story": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1600
+    },
+    "bubble": {
+      "type": "string",
+      "maxLength": 64
+    }
+  }
+}

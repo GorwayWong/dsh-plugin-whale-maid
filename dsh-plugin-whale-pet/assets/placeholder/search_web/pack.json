@@ -1,0 +1,12 @@
+{
+  "id": "search_web",
+  "view": "side",
+  "frames": 4,
+  "fps": 6,
+  "loops": 0,
+  "story": "保持原有侧面站姿，头部、躯干和双脚稳定。手持金框放大镜在蓝色屏幕前缓缓扫过，再沿原路径返回。头侧小气泡依次亮起一、二、三个蓝点，然后渐隐重来。",
+  "bubble": "搜索网页",
+  "origin": "placeholder",
+  "revision": "cb6d28eeef32",
+  "sha256": "354907f476bb017421060e6c7f36038f1236db9c253502ecc4cea1e140db8490"
+}

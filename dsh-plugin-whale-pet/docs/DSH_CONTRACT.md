@@ -1,0 +1,42 @@
+# DSH 插件契约
+
+勘测版本为本地只读参考仓库 HEAD `841f76d3c51966375ebed9b25512ebce4ac02079`，包版本 `0.2.3-alpha.3`。稀疏检出缺少的文件使用该提交的完整源代码包复核。以下路径均相对此提交。
+
+|能力|源码与符号|插件接法|
+|---|---|---|
+|双端加载|packages/preset/agent-preset/skills/dsh-doc/templates/decoration/{package.json,cordis.patch.yml,client.js}，window.__ModuleLoader__.load|包的 dsh.bundle.patch 插入 Host 行，exports["./client"] 指向以包名注册的工厂，通过 require("react") 使用宿主 React。|
+|生命周期|packages/experimental/inspector/src/host/plugin.ts，apply；packages/experimental/deepseek-chat-import/src/index.ts，apply|ctx.on、ctx.effect 管理订阅、异步初始化和销毁。connection.fetch.register 注册精确路径、方法与请求处理函数。面向 Owner 的操作检查请求身份。|
+|工具和回合|packages/core/tools/src/events.ts，tools/execute、tools/result；packages/core/agent-loop/src/agent.ts，session.append；packages/core/session/src/index.ts，session/event|execute 包住 next()，result 读 isError；turn/start、turn/end 读取 session.id 与结束原因。原始 arguments 和结果只在 Host 内分类。|
+|扩展发现|packages/boot/plugin-manager/src/index.ts，listBundles、listPlugins；packages/core/tools/src/index.ts，ToolsService.getAll、get；packages/mcp/mcp-manager/src/index.ts，list；packages/mcp/mcp-client/src/tools.ts，模型名 mcp__…；packages/interaction/commands/src/index.ts，list(agent)|过滤 official 和本包。工具定义没有通用 owner 字段，不能从 toolName 推断任意插件。对可见注册表名称建立索引，MCP 用服务器命名空间匹配，第三方由明确的绑定声明和用户确认的候选工具名关联；歧义保留未绑定。|
+|Skill|packages/skill/skill/src/index.ts，register、list({cwd})；packages/skill/skill-filesystem/src/index.ts，Filesystem provider；packages/skill/tool-skill/src/index.ts，skill 工具 name 参数|运行时注册随包 SKILL.md 的正文。文件系统 provider 发现项目 .dsh/skills、.agents/skills 和用户目录，扫描返回胜出的 Skill。|
+|悬浮层与设置|packages/client/ui-open-in-app/src/client/index.ts，apply；packages/client/ui-settings-models/src/client/index.ts，apply|ctx.slots.inject 后 register 到 shell.overlay 与 settings.section；设置条目使用 id、order、label，组件由 React 渲染。|
+|包资源|packages/client/modules/src/assets.ts，packageAssetReference、PACKAGE_ASSET_EXPORT_TARGET；packages/client/modules/src/index.ts，PACKAGE_ASSET_PATH|导出 ./assets/* 到 ./lib/assets/*，files 包含 lib/assets；URL 为 plugins/<包名>/assets/<编码后的路径>。构建输出内容版本名。用户目录热更新图片经受保护的插件接口提供。|
+|桌面|apps/desktop/src/{main,preload-app,preload-windows,ipc}.ts；website/docs.ts；docs/user/guide/desktop-uninstall-cleanup.zh.md|上述宿主没有给外部 Client 插件注册任意透明置顶窗的契约。使用独立 Electron 窗口、127.0.0.1 事件流及启动令牌。|
+|命名|BRAND_GUIDELINES.zh.md、README.zh.md|社区第三方项目，名称使用 DSH。角色素材来自项目提供的设定图，发布前由发布者核实授权。|
+
+
+## 真机版本差异与数据范围
+
+- 本机 DSH CLI 为 `0.2.2-rc.1`。从随应用的 `dsh-tools/lib/index.js` 核对了 `schemas(scope)`。适配器优先使用勘测提交的 `getAll(scope)`，在这个旧版本使用 `schemas(scope)`。文件入口解析优先来自 `packages/boot/app-boot/src/profile-context.ts` 的 `ProfileContext.dir`，再尝试 Loader 行的基地址。
+- 可选服务通过 `vendor/cordis/src/reflect.ts` 的 `get(name)` 取用。隔离预设通过 `packages/preset/agent-preset-registry/src/index.ts` 的 `serviceFor(agent, name)` 取得实际 Skill 服务，Agent 创建时注册工坊。用户主动调用 Skill 的来源在 `packages/skill/tool-skill/src/index.ts` 创建的 `skill-invocation`，从 `user/message` 的 `event.data.source` 读取。
+- `packages/client/connection/src/rpc.ts` 的 `ConnectionFetchRoute` 明确将精确 Fetch 路由限定给 Owner。伴侣走单独的本机令牌校验。Web 热重载用等待版本变化的请求，后台没有动画帧轮询。
+- DSH 工具参数中 `packages/fs/tool-fs/src/apply-patch.ts` 使用 `input`，`write.ts`、`edit.ts` 使用 `file_path`；`packages/shell/tool-bash/src/index.ts` 的前台结果包含 `exitCode`。Host 仅使用这些字段做分类。
+
+## 工作提醒气泡
+
+审批使用会话事件 `approval/asked` 与 `approval/decided` 配对，选择或补充输入使用 `ask_user_question` 的工具执行和结果事件。只有 `turn/end` 的 `completed` 显示完成，`error` 和 `blocked` 提示本轮遇到问题。普通工具、动作预览、拖动、点击和待机保持安静。工作提醒持续显示。审批和问题在处理完或回合结束时收起；完成或出错提醒由用户点 × 关闭。Host 在运行期间保留未读结果，同类提醒按到达顺序显示，待处理事项优先。网页与本机伴侣共享关闭状态。
+
+DSH 的 `assistant/message` 包含模型输出。同一回合也可能包含中间回复和工具调用。当前桌宠订阅整个 Host 的状态，向客户端发送提醒标识与类别，完整结果在原会话中查看。如果要展示回复摘录，应先将桌宠绑定到接收者选定的会话，再读取已完成回合的最终文本。
+
+## 本次验收
+
+| 门禁 | 实际检查 | 结果 |
+|---|---|---|
+| Gate 0 | 固定提交源码与本机已安装 CLI 对照；隔离 profile 执行 `dsh plugin --profile web add "link:$PWD"`、`dsh web --dump-config` | 成功解析插件行，Web 真机版本为 0.2.2-rc.1。 |
+| Gate 1 | `pnpm forge slice`、`pnpm forge placeholder`、`pnpm test`；原图 SHA-256 与用户附件逐字节核对 | 三个朝向有效。程序化与 Codex 两套动作各 13 张、54 帧，均通过同一组尺寸、调色板、占比、色阶和重心检查。 |
+| Gate 2 | `pnpm test` 中的时间、路由、白名单、损坏更新与本机令牌用例 | 通过。匿名会话区分并发调用，失败包保留上次有效内容，缺失令牌收到 HTTP 403。 |
+| Gate 3 | `pnpm run typecheck`、`pnpm run lint`、`pnpm build`；真实 Web 设置页与 Electron 38 伴侣 | 通过。双端 tsdown 包可加载，画布有非透明像素；Electron 窗口置顶，并接收“写代码”预览。独立离线图鉴显示 13 个可选动作。 |
+| Gate 4 | 在独立 DSH Web profile 安装临时 code-review，调用真实 scan 和 build Host 工具；随后用工具执行管线调用 review_diff | 识别 review_diff、audit_pr。分镜编译后自动预览，回到待机后实际调用再次命中专属动作，结束后回退。新建 Agent 对应的 Skill registry 能读出工坊正文。 |
+| Gate 5 | 全量 Vitest、类型检查、Oxlint、双端构建、`npm pack --dry-run` 与仓库文本检查 | 4 个测试文件、17 个用例全部通过。打包清单含宿主、浏览器端、13 张带内容版本的静态精灵图、伴侣和工坊 Skill。 |
+
+正式素材由 Codex 内置生图完成。兼容 API 代码使用模拟服务核对两张输入 PNG、请求参数和解码；本次没有发送付费 Images Edit 请求。网页与独立伴侣在 macOS 实测。上表的外部 DSH 实测使用隔离 profile，没有修改用户日常使用的插件配置。

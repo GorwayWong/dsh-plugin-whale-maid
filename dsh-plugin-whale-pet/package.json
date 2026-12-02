@@ -1,0 +1,68 @@
+{
+  "name": "dsh-plugin-whale-pet",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "鲸鱼娘像素桌宠与动效工坊",
+  "exports": {
+    ".": "./lib/host.mjs",
+    "./client": "./lib/client.js",
+    "./assets/*": "./lib/assets/*",
+    "./icon": "./assets/anchors/whale_pixel_master.png",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "bin": {
+    "whale-pet-forge": "./lib/forge.mjs",
+    "whale-pet-companion": "./companion/start.mjs"
+  },
+  "files": [
+    "lib",
+    "lib/assets",
+    "assets",
+    "skills",
+    "companion",
+    "locale",
+    "cordis.patch.yml",
+    "README.md",
+    "docs/gallery.png",
+    "docs/DSH_CONTRACT.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-settings-general"
+      ]
+    }
+  },
+  "scripts": {
+    "forge": "tsx src/forge/cli.ts",
+    "build": "tsdown && tsdown --config scripts/client.config.ts && tsx scripts/package.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "lint": "oxlint src scripts tests companion"
+  },
+  "dependencies": {
+    "pngjs": "7.0.0",
+    "chokidar": "4.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "~5.9.3",
+    "tsx": "^4.20.0",
+    "tsdown": "^0.16.0",
+    "vitest": "^3.2.4",
+    "oxlint": "^1.30.0",
+    "jsdom": "^26.1.0",
+    "esbuild": "^0.25.0"
+  }
+}

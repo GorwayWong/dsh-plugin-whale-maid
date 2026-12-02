@@ -1,0 +1,12 @@
+{
+  "id": "interact_pet",
+  "view": "front",
+  "frames": 4,
+  "fps": 8,
+  "loops": 1,
+  "story": "正面站稳，点击时微笑点头，随后抬头恢复待机站姿。全程双脚着地。",
+  "bubble": "点击反馈",
+  "origin": "placeholder",
+  "sha256": "6d6bb1fb87b08458f86b9b1239565a19ed29d8df6e1896691117ad7688e38ad3",
+  "revision": "501407d0f41d"
+}
