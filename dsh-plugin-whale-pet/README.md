@@ -35,6 +35,12 @@ dsh web
 
 ![工坊作画动画](docs/skill-paint.gif)
 
+在「动作工坊」选择当前会话已安装的 Skill。如果仓库收录了同名 Skill，点击「使用官方动画」即可播放，无需配置生图服务。已收录 `frontend-design` 的六帧卡片对齐动作。仓库随插件分发，切换默认会保留你的作品。点击「使用我的动画」即可切回。新生成的候选在确认应用后才替换当前用户版，并保留一个上一版供回退。
+
+工坊通过 SQLite 文件锁协调同一动画包的写入，进程异常退出后系统会释放锁。升级时请先退出仍在写入同一套动画的旧版 DSH 或工坊 CLI，再启动新版；旧版和新版使用不同的锁机制。
+
+维护者可在 [默认动画目录](assets/skill-defaults/catalog.json) 登记精确的 Skill 名称、PNG 路径、帧数和播放参数。PNG 路径相对于插件根目录，建议把新成片放在 `assets/skill-defaults/` 以随包分发。多个 Skill 可以复用同一条成片，各自的用户版本独立保存。
+
 [代码审阅示例动作条](examples/skill-animation/code-review.png)可在设置页选择当前会话的代码审阅 Skill 后导入。
 
 [完整创作提示词与验收规范](skills/whale-pet-skill-forge/SKILL.md)

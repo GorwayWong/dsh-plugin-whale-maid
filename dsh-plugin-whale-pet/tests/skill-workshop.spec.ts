@@ -64,7 +64,10 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
   const calls = new Map<string, ToolCall>()
   const ex = {agent:{session:{id:'workshop'}}, signal:new AbortController().signal}
   const ask = vi.fn().mockResolvedValue({answers:[{id:'generate', selected:['仅本次使用 API']}]})
+  const routes = new Map<string,(req:Request)=>Promise<Response>>()
   const services = {
+    connection:{fetch:{register:(r:{path:string;fetch:(req:Request)=>Promise<Response>}) => routes.set(r.path,r.fetch)}},
+    agents:{list:()=>[ex.agent]},
     userQuestions:{ask}, workingDirectory:{ensure:async () => home},
     skills: { list: async () => [{ name, description: '审阅' }], register: () => () => {} },
     tools: { register: (t: { name: string; execute: ToolCall }) => calls.set(t.name, t.execute) },
@@ -84,14 +87,25 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     close = await (apply(ctx as unknown as Parameters<typeof apply>[0]) as unknown as Promise<() => Promise<void>>)
     const build = (data: Record<string, unknown>) => calls.get('build_skill_sprite_pack')!({ skill_name: name, ...data }, ex)
     expect(await build({})).toContain('具备图像生成能力')
-    expect(await build({ spec, png_base64: bytes.toString('base64') })).toBe(id)
+    const candidateResult = await build({ spec, png_base64: bytes.toString('base64') })
+    expect(candidateResult).toContain('候选动画')
+    expect(await build({})).toContain('当前没有')
+    const action = async (data:Record<string,unknown>) => {
+      const response = await routes.get('/api/whale-pet/action')!(new Request('http://localhost/api/whale-pet/action',
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,...data})}))
+      expect(response.status).toBe(200)
+      return response.json()
+    }
+    const initial = await action({op:'versions'})
+    expect(initial.current).toBeUndefined()
+    expect((await action({op:'apply',token:initial.candidates[0].token,revision:initial.revision})).done).toBe(true)
     expect(await build({})).toContain('已使用该 Skill 的已有专属动画')
     expect(network).not.toHaveBeenCalled()
     vi.stubEnv('OPENAI_API_KEY', 'fixture')
     expect(await build({ spec })).toContain('已有专属动画')
     expect(ask).not.toHaveBeenCalled()
     await writeFile(join(home,'native.png'), bytes)
-    expect(await build({ spec, png_path:'native.png' })).toBe(id)
+    expect(await build({ spec, png_path:'native.png' })).toContain('候选动画')
     await expect(build({spec,png_path:join(assets,'original/write_docs.png')})).rejects.toThrow('工作目录')
     const useApi = () => calls.get('request_skill_sprite_api')!({skill_name:name,spec},ex)
     ask.mockResolvedValueOnce({answers:[{id:'generate',selected:['保留分镜']}]})
@@ -105,12 +119,37 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     expect(await useApi()).toContain('重新确认')
     expect(network).not.toHaveBeenCalled()
     vi.stubEnv('OPENAI_IMAGE_MODEL','')
-    expect(await useApi()).toBe(id)
+    const apiResult = await useApi()
+    expect(apiResult).toContain('候选动画')
+    const review = await action({op:'versions'})
+    const generated = review.candidates.find((v:{token:string}) => apiResult.endsWith(v.token))
+    expect(generated.generationPrompt).toContain(JSON.parse(spec).story)
+    expect(review.current.pack.origin).toBe('codex')
+    await action({op:'apply',token:generated.token,revision:review.revision})
     const request = ask.mock.lastCall![0]
     expect(request.agent).toBe(ex.agent)
     expect(request.questions[0].detail).toContain('api.openai.com')
     expect(request.questions[0].detail).toContain(JSON.parse(spec).story)
     expect(request.questions[0].detail).not.toContain('fixture')
+    const userPrompt = '穿黄色雨衣，拿红笔圈出问题。'.repeat(150)
+    vi.stubEnv('ARK_API_KEY','')
+    const doubao = () => calls.get('request_skill_sprite_api')!({skill_name:name,spec,provider:'doubao',user_prompt:userPrompt,appearance_override:true},ex)
+    expect(await doubao()).toContain('配置豆包')
+    const before = network.mock.calls.length
+    vi.stubEnv('ARK_API_KEY','doubao-fixture')
+    const doubaoResult = await doubao()
+    expect(doubaoResult).toContain('候选动画')
+    expect(network.mock.calls.length).toBe(before+1)
+    const [url, init] = network.mock.lastCall as unknown as [string,RequestInit]
+    expect(url).toContain('volces.com')
+    const sent = JSON.parse(String(init.body)).prompt
+    expect(sent).toContain(userPrompt)
+    expect(sent).not.toContain('exact costume')
+    const recorded = (await action({op:'versions'})).candidates.find((v:{token:string}) => doubaoResult.endsWith(v.token))
+    expect(recorded.generationPrompt).toBe(sent)
+    expect(recorded.userPrompt).toBe(userPrompt)
+    expect(ask.mock.lastCall![0].questions[0].detail).toContain('豆包')
+    network.mockClear()
     const manager = new PackManager(join(home, 'whale-pet/custom-packs'))
     await manager.reload()
     const entry = manager.entries.get(id)!
@@ -129,10 +168,10 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     const asked = ask.mock.calls.length
     expect(await useApi()).toContain('暂时停用')
     expect(ask).toHaveBeenCalledTimes(asked)
-    expect(network).toHaveBeenCalledTimes(4)
+    expect(network).toHaveBeenCalledTimes(3)
     // A local import stays available while the upstream circuit is open.
-    expect(await build({ spec, png_base64: bytes.toString('base64') })).toBe(id)
-    expect(network).toHaveBeenCalledTimes(4)
+    expect(await build({ spec, png_base64: bytes.toString('base64') })).toContain('候选动画')
+    expect(network).toHaveBeenCalledTimes(3)
   } finally {
     await close?.()
     vi.unstubAllGlobals()

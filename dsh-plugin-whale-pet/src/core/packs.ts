@@ -1,6 +1,7 @@
 import { readFile, readdir, lstat, mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { watch } from 'chokidar'
+import { repositoryPack } from './skill-defaults'
 import { PNG } from 'pngjs'
 import {
   checkBinding,
@@ -10,6 +11,53 @@ import {
   type Pack,
 } from './model'
 import { digest } from '../forge/forge'
+async function packReader(base: string) {
+  if (!(await lstat(base)).isDirectory()) throw Error('包目录无效')
+  return async (name: string, limit: number) => {
+    const path = join(base, name), stat = await lstat(path)
+    if (!stat.isFile() || stat.size > limit) throw Error('包文件无效')
+    return readFile(path)
+  }
+}
+export async function readPackFiles(base: string, id: string, filename = 'pack.json') {
+  const file = await packReader(base)
+  const manifest = await file(filename, 32768)
+  return readManifestFiles(file, manifest, id)
+}
+async function readManifestFiles(file: Awaited<ReturnType<typeof packReader>>, manifest: Buffer, id: string, meta = JSON.parse(manifest.toString())) {
+  const versioned = meta.format === 2
+  if (versioned && ![meta.sha256, meta.bindingHash].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))
+    throw Error('包版本无效')
+  const files = [manifest, ...await Promise.all([
+    file(versioned ? 'sheet-' + meta.sha256 + '.png' : 'sheet.png', 131072),
+    file(versioned ? 'binding-' + meta.bindingHash + '.json' : 'binding.json', 8192),
+  ])]
+  const spec = checkSpec(meta),
+    binding = checkBinding(JSON.parse(files[2].toString()))
+  if (
+    !['placeholder', 'api', 'codex'].includes(meta.origin) ||
+    spec.id !== id ||
+    binding.pluginId !== id ||
+    digest(files[1]) !== meta.sha256 ||
+    digest(files[2]) !== meta.bindingHash ||
+    files[1].readUInt32BE(16) !== 64 * spec.frames ||
+    files[1].readUInt32BE(20) !== 64
+  )
+    throw Error('校验失败')
+  let original: Buffer | undefined
+  if (typeof meta.originalHash === 'string' && /^[a-f0-9]{64}$/.test(meta.originalHash)) {
+    const data = await file('original-' + meta.originalHash + '.png', 8 * 1024 * 1024).catch(() => undefined)
+    if (data) {
+      if (digest(data) === meta.originalHash && data.length >= 33 &&
+          data.readUInt32BE(20) <= 1024 && data.readUInt32BE(20) >= 64 &&
+          data.readUInt32BE(16) === data.readUInt32BE(20) * spec.frames) {
+        original = data
+      }
+    }
+  }
+  const hash = digest(Buffer.concat(files)) + (original ? '-hd' : '')
+  return { hash, spec, meta, original, files, binding }
+}
 export class PackManager {
   entries = new Map<
     string,
@@ -33,46 +81,21 @@ export class PackManager {
       found.add(d.name)
       try {
         const base = join(this.directory, d.name)
-        const file = async (name: string, limit: number) => {
-          const path = join(base, name), stat = await lstat(path)
-          if (!stat.isFile() || stat.size > limit) throw Error('包文件无效')
-          return readFile(path)
-        }
-        const manifest = await file('pack.json', 8192)
-        const meta = JSON.parse(manifest.toString())
-        const versioned = meta.format === 2
-        if (versioned && ![meta.sha256, meta.bindingHash].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))
-          throw Error('包版本无效')
-        const files = [manifest, ...await Promise.all([
-          file(versioned ? 'sheet-' + meta.sha256 + '.png' : 'sheet.png', 131072),
-          file(versioned ? 'binding-' + meta.bindingHash + '.json' : 'binding.json', 8192),
-        ])]
-        const spec = checkSpec(meta),
-          binding = checkBinding(JSON.parse(files[2].toString()))
-        if (
-          !['placeholder', 'api', 'codex'].includes(meta.origin) ||
-          spec.id !== d.name ||
-          binding.pluginId !== d.name ||
-          digest(files[1]) !== meta.sha256 ||
-          digest(files[2]) !== meta.bindingHash ||
-          files[1].readUInt32BE(16) !== 64 * spec.frames ||
-          files[1].readUInt32BE(20) !== 64
-        )
-          throw Error('校验失败')
-        let original: Buffer | undefined
-        if (typeof meta.originalHash === 'string' && /^[a-f0-9]{64}$/.test(meta.originalHash)) {
-          const path = join(base, 'original-' + meta.originalHash + '.png')
-          const stat = await lstat(path).catch(() => undefined)
-          if (stat?.isFile() && stat.size <= 8 * 1024 * 1024) {
-            const data = await readFile(path)
-            if (digest(data) === meta.originalHash && data.length >= 33 &&
-                data.readUInt32BE(20) <= 1024 && data.readUInt32BE(20) >= 64 &&
-                data.readUInt32BE(16) === data.readUInt32BE(20) * spec.frames) {
-              original = data
-            }
+        const file = await packReader(base)
+        const manifest = await file('pack.json', 32768)
+        const metadata = JSON.parse(manifest.toString())
+        if (metadata.useDefault) {
+          const preset = await repositoryPack(d.name)
+          if (!preset) throw Error('仓库动画不存在')
+          if (this.entries.get(d.name)?.hash !== preset.hash) {
+            this.entries.set(d.name, {...preset, pack:{...preset.pack,
+              url:'api/whale-pet/sheet?' + new URLSearchParams({id:d.name, v:preset.hash})}})
+            changed.push(d.name)
           }
+          this.issues.delete(d.name)
+          continue
         }
-        const hash = digest(Buffer.concat(files)) + (original ? '-hd' : '')
+        const { hash, spec, meta, original, files, binding } = await readManifestFiles(file, manifest, d.name, metadata)
         if (this.entries.get(d.name)?.hash !== hash) {
           // Identical verified bytes have already been decoded on an earlier reload.
           // The manifest hash includes the digest of the original strip.
@@ -96,7 +119,14 @@ export class PackManager {
           changed.push(d.name)
         }
         this.issues.delete(d.name)
-      } catch {
+      } catch (error) {
+        const missing = error as NodeJS.ErrnoException & {path?:string}
+        if (/^skill-[a-f0-9]{24}$/.test(d.name) && missing.code === 'ENOENT' &&
+            missing.path === join(this.directory, d.name, 'pack.json')) {
+          if (this.entries.delete(d.name)) changed.push(d.name)
+          this.issues.delete(d.name)
+          continue
+        }
         this.issues.add(d.name)
       }
     }

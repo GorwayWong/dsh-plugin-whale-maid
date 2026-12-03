@@ -14,6 +14,7 @@ export const settingsStyle = `
 .whale-settings * { box-sizing:border-box }
 .whale-settings h2,.whale-settings h3,.whale-settings p,.whale-settings figure { margin:0 }
 .whale-settings h2 { font-size:26px; letter-spacing:-.035em; line-height:1.3 }
+.whale-settings h4 { margin:0 0 4px; font-size:15px; color:var(--ink) }
 .whale-settings h3 { font-size:17px; color:var(--ink) }
 .whale-settings p,.whale-settings small,.whale-settings figcaption { color:var(--muted) }
 .whale-settings small { font-size:13px }
@@ -33,6 +34,10 @@ export const settingsStyle = `
 .whale-settings .wp-water { display:grid; place-items:center; min-height:190px; overflow:hidden; background-color:var(--wash); background-image:radial-gradient(var(--grid) 1px,transparent 1px); background-size:12px 12px }
 .whale-settings .wp-preview,.whale-settings .wp-stack { display:grid; gap:12px; align-content:center; justify-items:start }
 .whale-settings .wp-preview { padding:20px }
+.whale-settings .wp-confirm { width:min(25rem,calc(100% - 32px)); padding:20px; border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--ink) }
+.whale-settings .wp-confirm::backdrop { background:rgba(10,24,39,.48) }
+.whale-settings .wp-confirm p { margin:8px 0 18px }
+.whale-settings .wp-confirm .wp-actions { justify-content:flex-end }
 .whale-settings .wp-group { margin-top:22px }
 .whale-settings .wp-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 0; border-bottom:1px solid var(--line) }
 .whale-settings input[type=checkbox] { accent-color:var(--sea); width:19px; height:19px; cursor:pointer }

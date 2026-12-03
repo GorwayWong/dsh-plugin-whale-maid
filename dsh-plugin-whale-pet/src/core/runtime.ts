@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto'
 import { workshopSkill, safeId, type Binding } from './model'
+export const skillPackId = (name: string) => 'skill-' + createHash('sha256').update(name).digest('hex').slice(0,24)
 export type PetEvent = {
   sessionId: string
   eventType: 'turn' | 'tool'
@@ -73,6 +75,8 @@ export class ActionRouter {
     const matches = this.bindings.filter((binding) =>
       binding.skills.includes(name),
     )
+    const dedicated = matches.length > 1 && matches.find(binding => binding.pluginId === skillPackId(name))
+    if (dedicated) return 'custom_plugin:' + dedicated.pluginId
     if (matches.length === 1) return 'custom_plugin:' + matches[0].pluginId
   }
   route(e: PetEvent): string {

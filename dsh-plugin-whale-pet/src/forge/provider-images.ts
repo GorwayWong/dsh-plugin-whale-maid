@@ -58,5 +58,5 @@ export async function providerImage(provider: Exclude<ImageProvider, 'openai'>, 
     const r = png.data[i], g = png.data[i + 1], b = png.data[i + 2]
     if (r > 155 && b > 150 && g < Math.min(r,b)*0.55) png.data[i+3] = 0
   }
-  return { bytes: PNG.sync.write(png), source: bytes }
+  return { bytes: PNG.sync.write(png), source: bytes, prompt:text }
 }

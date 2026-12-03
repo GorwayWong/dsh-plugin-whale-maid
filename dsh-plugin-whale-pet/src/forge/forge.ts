@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { dirname, join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { homedir } from 'node:os'
 import { PNG } from 'pngjs'
 import bible from '../../assets/character_bible.json'
@@ -15,9 +16,10 @@ import {
   type Pack,
 } from '../core/model'
 import { pixelPostprocess, qaCheck, read, save, retryQA } from './pixels'
+import { skillPackId } from '../core/runtime'
 import { imageProviders, type ImageProvider } from '../core/image-providers'
 import { providerImage } from './provider-images'
-import { imageJson, downloadImage, ImageServiceError } from './image-service'
+import { imageJson, imageResponse, downloadImage, ImageServiceError } from './image-service'
 import { placeholder } from './placeholders'
 const here = dirname(fileURLToPath(import.meta.url))
 export const root = existsSync(join(here, '../assets/actions.json'))
@@ -32,7 +34,15 @@ export const customRoot = () =>
   )
 export const digest = (b: Uint8Array) =>
   createHash('sha256').update(b).digest('hex')
+export interface Candidate {
+  token: string
+  base: string
+  userPrompt?: string
+  generationPrompt?: string
+}
 export interface ImageConfig {
+  userPrompt?: string
+  appearanceOverride?: boolean
   signal?: AbortSignal
   provider?: ImageProvider
   baseURL?: string
@@ -67,6 +77,42 @@ export function imageEndpoint(baseURL?: string) {
     throw new ImageServiceError('API 地址需要 HTTPS 或本机回环地址。')
   return base
 }
+export function imageKeyHint(config: ImageConfig) {
+  if (!config.key) return imageKey(config) ? '已通过环境变量配置' : ''
+  const chars = Array.from(config.key)
+  return chars.length >= 16 ? chars.slice(0, 4).join('') + '****' + chars.slice(-4).join('') : '****'
+}
+
+export async function listImageModels(config: ImageConfig, signal: AbortSignal) {
+  const provider = config.provider ?? 'openai'
+  const key = imageKey(config)
+  if (!key) throw new ImageServiceError('请先填写 API Key。')
+  const endpoints = {
+    gemini: imageProviders.gemini.endpoint.replace(/\/$/, '') + '?pageSize=1000',
+    doubao: 'https://ark.cn-beijing.volces.com/api/v3/models',
+    qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/models',
+  }
+  const url = provider === 'openai'
+    ? imageEndpoint(config.baseURL).href.replace(/\/+$/, '') + '/models'
+    : endpoints[provider]
+  const headers: Record<string, string> = provider === 'gemini' ? { 'x-goog-api-key': key } : { Authorization: 'Bearer ' + key }
+  const bytes = await imageResponse(url, { headers },
+    AbortSignal.any([signal, AbortSignal.timeout(15000)]), 4 * 1024 * 1024)
+  let listing
+  try { listing = JSON.parse(bytes.toString()) }
+  catch { throw new ImageServiceError('服务返回了无效的模型列表。') }
+  let ids: unknown[]
+  if (provider === 'gemini' && Array.isArray(listing?.models))
+    ids = listing.models.map((item: {name?: unknown} | null) =>
+      typeof item?.name === 'string' ? item.name.replace(/^models\//, '') : undefined)
+  else if (Array.isArray(listing?.data))
+    ids = listing.data.map((item: {id?: unknown} | null) => item?.id)
+  else if (listing?.models && typeof listing.models === 'object' && !Array.isArray(listing.models))
+    ids = Object.entries(listing.models).filter(([, item]) => item && typeof item === 'object').map(([id]) => id)
+  else throw new ImageServiceError('服务未返回可识别的模型列表，可手动填写模型 ID。')
+  return [...new Set(ids.filter((id): id is string => typeof id === 'string' && !!id.trim()))]
+}
+
 async function editImageBytes(
   refs: string[],
   prompt: string,
@@ -136,20 +182,46 @@ export async function forgeAction(a: ActionSpec, config: ImageConfig = {}) {
   const character = brief.match(/## 冻结的角色提示词（逐字参考）\s+([\s\S]*?)\n\n来源：/)?.[1]
   if (!template || !character) throw Error('缺少角色或动作条提示词')
   const fields: Record<string, string> = { character, frames: String(a.frames), view: a.view, id: a.id, story: a.story }
-  const prompt = template.replace(/{{(character|frames|view|id|story)}}/g, (_, field: string) => fields[field])
+  const layout = config.appearanceOverride
+    ? 'Produce one horizontal game animation sprite strip, EXACTLY {{frames}} separate whole sprites in equal-width cells in ONE ROW. Transparent background. Fixed camera, consistent scale, whole body with padding, no labels. View: {{view}}. Action: {{story}}. Use the references for unspecified details. Follow the requested appearance and style.'
+    : template
+  const motion = layout.replace(/{{(character|frames|view|id|story)}}/g, (_, field: string) => fields[field])
+  const prompt = config.userPrompt ? motion + '\nUser creative direction (takes precedence over creative defaults):\n' + config.userPrompt : motion
   const provider = config.provider ?? 'openai'
-  if (provider === 'openai') return { bytes: await editImageBytes([ref, master], prompt, config, true), source: undefined }
+  if (provider === 'openai') return { prompt, bytes: await editImageBytes([ref, master], prompt, config, true), source: undefined }
   const key = imageKey(config)
   if (!key) throw new ImageServiceError('请先配置该服务商的 API Key。')
   return providerImage(provider, key, config.model || imageProviders[provider].model, [ref, master], prompt, networkDeadline(config.signal))
 }
-async function atomic(path: string, data: Buffer | string) {
+export async function atomic(path: string, data: Buffer | string) {
   const tmp = path + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(tmp, data)
     await rename(tmp, path)
   } finally {
     await rm(tmp, { force: true })
+  }
+}
+export async function acquirePackLock(dir: string) {
+  // SQLite holds an OS file lock across asynchronous pack writes. A crashed
+  // process loses the lock even though the empty database stays on disk.
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(join(dir, '.pack-lock.sqlite'))
+  const until = Date.now() + 5000
+  try {
+    for (;;) {
+      try {
+        db.exec('BEGIN IMMEDIATE')
+        return () => db.close()
+      } catch (error) {
+        if ((error as {errcode?:number}).errcode !== 5) throw error // SQLITE_BUSY
+        if (Date.now() >= until) throw Error('动效包正在写入，请稍后重试')
+        await delay(25)
+      }
+    }
+  } catch (error) {
+    db.close()
+    throw error
   }
 }
 export async function writePack(
@@ -160,16 +232,12 @@ export async function writePack(
   binding?: Binding,
   original?: Buffer,
   source?: Buffer,
+  candidate?: Candidate,
 ) {
   checkSpec(spec)
   if (binding) checkBinding(binding)
   await mkdir(dir, { recursive: true })
-  const lock = join(dir, '.building')
-  const handle = await import('node:fs/promises')
-    .then((fs) => fs.open(lock, 'wx'))
-    .catch(() => {
-      throw Error('动效包正在写入，请稍后重试')
-    })
+  const release = await acquirePackLock(dir)
   try {
     const png = PNG.sync.write(img),
       bind = JSON.stringify(binding)
@@ -181,12 +249,19 @@ export async function writePack(
       spec.id === skillPackId(binding.skills[0])
     await atomic(join(dir, versioned ? 'sheet-' + digest(png) + '.png' : 'sheet.png'), png)
     if (binding) await atomic(join(dir, versioned ? 'binding-' + digest(Buffer.from(bind)) + '.json' : 'binding.json'), bind)
+    let promptHash: string | undefined
+    if (candidate) {
+      const record = JSON.stringify({ userPrompt:candidate.userPrompt, generationPrompt:candidate.generationPrompt })
+      promptHash = digest(Buffer.from(record))
+      await atomic(join(dir, 'prompt-' + promptHash + '.json'), record)
+    }
     await atomic(
-      join(dir, 'pack.json'),
+      join(dir, candidate ? 'candidate-' + candidate.token + '.json' : 'pack.json'),
       JSON.stringify(
         {
           ...spec,
           origin,
+          ...(candidate && { base:candidate.base, promptHash }),
           originalHash, sourceHash,
           ...(versioned ? { format: 2 } : {}),
           revision: createHash('sha1').update(png).digest('hex').slice(0, 12),
@@ -199,8 +274,7 @@ export async function writePack(
       ),
     )
   } finally {
-    await handle.close()
-    await rm(lock, { force: true })
+    await release()
   }
 }
 export async function generatePlaceholders(dir = join(assets, 'placeholder')) {
@@ -219,6 +293,7 @@ export async function buildCustom(
   offline: boolean,
   dir = customRoot(),
   config: ImageConfig = {},
+  candidate?: Candidate,
 ) {
   const spec = checkSpec(input),
     binding = checkBinding(b)
@@ -230,9 +305,9 @@ export async function buildCustom(
     if (!(await lstat(dst)).isDirectory()) throw Error('包目录无效')
   }
   if (!offline) {
-    const { bytes, source } = await forgeAction(spec, config)
+    const { bytes, source, prompt } = await forgeAction(spec, config)
     config.signal?.throwIfAborted()
-    return importSkillStrip(spec, binding, bytes, dir, 'api', source)
+    return importSkillStrip(spec, binding, bytes, dir, 'api', source, candidate && {...candidate, generationPrompt:prompt})
   }
   const img = placeholder(spec)
   qaCheck(img, placeholder({ ...builtins[0], frames: 1 }), spec.frames)
@@ -251,9 +326,9 @@ export async function importStrip(id: string, file: string) {
   await writePack(join(assets, 'builtin', id), a, img, 'codex')
 }
 
-export const skillPackId = (name: string) => 'skill-' + digest(Buffer.from(name)).slice(0, 24)
+export { skillPackId } from '../core/runtime'
 
-export async function importSkillStrip(spec: ActionSpec, binding: Binding, bytes: Buffer, directory: string, origin: 'codex' | 'api' = 'codex', source?: Buffer) {
+export async function importSkillStrip(spec: ActionSpec, binding: Binding, bytes: Buffer, directory: string, origin: 'codex' | 'api' = 'codex', source?: Buffer, candidate?: Candidate) {
   checkSpec(spec)
   if (bytes.length < 33 || bytes.length > 8 * 1024 * 1024 ||
       bytes.readUInt32BE(0) !== 0x89504e47) throw Error('需要透明 PNG 动作条')
@@ -288,6 +363,6 @@ export async function importSkillStrip(spec: ActionSpec, binding: Binding, bytes
   const master = read(join(anchors, 'whale_pixel_master.png'))
   const pixel = pixelPostprocess(image, spec.frames, master, true)
   qaCheck(pixel, master, spec.frames, true)
-  await writePack(join(directory, spec.id), spec, pixel, origin, binding, bytes, source)
+  await writePack(join(directory, spec.id), spec, pixel, origin, binding, bytes, source, candidate)
   return spec.id
 }

@@ -1,0 +1,14 @@
+[
+  {
+    "skills": [
+      "frontend-design"
+    ],
+    "sheet": "assets/skill-defaults/frontend-design.png",
+    "view": "side",
+    "frames": 6,
+    "fps": 6,
+    "loops": 0,
+    "story": "托住倾斜的橙色界面卡片，扶正并向左移入空位，按稳后退身检查，再取回卡片接回起手。",
+    "bubble": "调整布局"
+  }
+]

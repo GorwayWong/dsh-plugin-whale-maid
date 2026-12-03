@@ -75,6 +75,7 @@ export function Player({
   playback = 0,
   onComplete,
   warmPacks,
+  onFrameReady,
   ...events
 }: {
   pack: Pack
@@ -82,6 +83,7 @@ export function Player({
   hit?: boolean
   playback?: number
   onComplete?: () => void
+  onFrameReady?: () => void
   warmPacks?: Pack[]
 } & React.CanvasHTMLAttributes<HTMLCanvasElement>) {
   const ref = useRef<HTMLCanvasElement>(null)
@@ -182,6 +184,7 @@ export function Player({
         }
         target.current.style.clipPath = path
       }
+      if (frame === 0) onFrameReady?.()
       frame++
       if (
         !clip?.hold &&
@@ -223,6 +226,7 @@ export function Player({
     scale,
     playback,
     onComplete,
+    onFrameReady,
   ])
   return (
     <div
