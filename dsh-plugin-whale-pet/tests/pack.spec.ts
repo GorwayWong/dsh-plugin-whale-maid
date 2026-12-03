@@ -113,6 +113,15 @@ it('本机流仅接受启动令牌，事件中没有令牌或宿主目录', asyn
     )
     const url = 'http://127.0.0.1:' + port + '/events'
     expect((await fetch(url)).status).toBe(403)
+    const native = 'http://127.0.0.1:' + port + '/native/' + token + '/'
+    expect((await fetch(native + 'index.html')).status).toBe(200)
+    expect((await fetch(native + 'package.json')).status).toBe(404)
+    expect((await fetch(native.replace(token, 'wrong') + 'index.html')).status).toBe(403)
+    const preferences = { scale: 2, bubbles: true, sound: false }
+    expect((await fetch(native + 'preferences', {
+      method: 'POST', body: JSON.stringify(preferences),
+    })).status).toBe(204)
+    expect(engine.preferences).toEqual(preferences)
     const response = await fetch(url, {
       headers: { Authorization: 'Bearer ' + token },
     })
@@ -130,7 +139,7 @@ it('本机流仅接受启动令牌，事件中没有令牌或宿主目录', asyn
   }
 })
 
-it('工作提醒跨越休眠，待办处理后收起，结果逐条确认', () => {
+it('工作提醒跨越休眠，待办处理后收起，只保留最新结果', () => {
   vi.useFakeTimers()
   const engine = new Engine(new PackManager(tmpdir()))
   const turn = { eventType: 'turn' as const, sessionId: 'one' }
@@ -166,12 +175,15 @@ it('工作提醒跨越休眠，待办处理后收起，结果逐条确认', () =
     engine.approval('two', 'a', false)
     expect(engine.snapshot().notice?.kind).toBe('question')
     engine.event({ ...tool, status: 'end' }, 'q2')
-    expect(engine.snapshot().notice).toEqual(completed)
+    expect(engine.snapshot().notice?.kind).toBe('failed')
     engine.dismissResult(completed.id)
     engine.dismissResult(completed.id)
     const failed = engine.snapshot().notice!
     expect(failed.kind).toBe('failed')
+    engine.event({ ...turn, status: 'error', blocked: true })
     engine.dismissResult(failed.id)
+    expect(engine.snapshot().notice?.kind).toBe('blocked')
+    engine.dismissResult(engine.snapshot().notice!.id)
     expect(engine.snapshot().notice).toBeNull()
   } finally {
     engine.close()

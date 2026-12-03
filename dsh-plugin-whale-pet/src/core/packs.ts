@@ -17,7 +17,13 @@ export class PackManager {
   >()
   issues = new Set<string>()
   constructor(readonly directory: string) {}
-  async reload() {
+  private loading: Promise<unknown> = Promise.resolve()
+  reload() {
+    const next = this.loading.then(() => this.readDirectory())
+    this.loading = next.catch(() => {})
+    return next
+  }
+  private async readDirectory() {
     await mkdir(this.directory, { recursive: true })
     const changed: string[] = []
     const folders = await readdir(this.directory, { withFileTypes: true })
@@ -27,17 +33,21 @@ export class PackManager {
       found.add(d.name)
       try {
         const base = join(this.directory, d.name)
-        const files = await Promise.all(
-          ['pack.json', 'sheet.png', 'binding.json'].map(async (f) => {
-            const p = join(base, f),
-              s = await lstat(p)
-            if (!s.isFile() || s.size > (f === 'sheet.png' ? 131072 : 8192))
-              throw Error('包文件无效')
-            return readFile(p)
-          }),
-        )
-        const meta = JSON.parse(files[0].toString()),
-          spec = checkSpec(meta),
+        const file = async (name: string, limit: number) => {
+          const path = join(base, name), stat = await lstat(path)
+          if (!stat.isFile() || stat.size > limit) throw Error('包文件无效')
+          return readFile(path)
+        }
+        const manifest = await file('pack.json', 8192)
+        const meta = JSON.parse(manifest.toString())
+        const versioned = meta.format === 2
+        if (versioned && ![meta.sha256, meta.bindingHash].every(v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)))
+          throw Error('包版本无效')
+        const files = [manifest, ...await Promise.all([
+          file(versioned ? 'sheet-' + meta.sha256 + '.png' : 'sheet.png', 131072),
+          file(versioned ? 'binding-' + meta.bindingHash + '.json' : 'binding.json', 8192),
+        ])]
+        const spec = checkSpec(meta),
           binding = checkBinding(JSON.parse(files[2].toString()))
         if (
           !['placeholder', 'api', 'codex'].includes(meta.origin) ||
@@ -49,12 +59,29 @@ export class PackManager {
           files[1].readUInt32BE(20) !== 64
         )
           throw Error('校验失败')
-        PNG.sync.read(files[1])
-        const hash = digest(Buffer.concat(files))
+        let original: Buffer | undefined
+        if (typeof meta.originalHash === 'string' && /^[a-f0-9]{64}$/.test(meta.originalHash)) {
+          const path = join(base, 'original-' + meta.originalHash + '.png')
+          const stat = await lstat(path).catch(() => undefined)
+          if (stat?.isFile() && stat.size <= 8 * 1024 * 1024) {
+            const data = await readFile(path)
+            if (digest(data) === meta.originalHash && data.length >= 33 &&
+                data.readUInt32BE(20) <= 1024 && data.readUInt32BE(20) >= 64 &&
+                data.readUInt32BE(16) === data.readUInt32BE(20) * spec.frames) {
+              original = data
+            }
+          }
+        }
+        const hash = digest(Buffer.concat(files)) + (original ? '-hd' : '')
         if (this.entries.get(d.name)?.hash !== hash) {
+          // Identical verified bytes have already been decoded on an earlier reload.
+          // The manifest hash includes the digest of the original strip.
+          PNG.sync.read(files[1])
+          if (original) PNG.sync.read(original)
           this.entries.set(d.name, {
             pack: {
               ...spec,
+              original: !!original,
               origin: meta.origin,
               url:
                 'api/whale-pet/sheet?id=' +
@@ -63,7 +90,7 @@ export class PackManager {
                 hash,
             },
             binding,
-            bytes: files[1],
+            bytes: original ?? files[1],
             hash,
           })
           changed.push(d.name)

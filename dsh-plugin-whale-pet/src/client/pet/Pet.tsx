@@ -5,12 +5,12 @@ import React, {
   useRef,
   useState,
 } from 'react'
-import type { Pack, WorkNotice } from '../../core/model'
-import { artworkUrl, interactionClip } from '../artwork'
+import { frameDurationMs, type Pack, type WorkNotice } from '../../core/model'
+import { artworkUrl, interactionClip, playbackUrl } from '../artwork'
 import { prepareWebSearch, isWebSearchArtwork } from './search-web'
 import { prepareSleep, isSleepArtwork } from './sleep'
 
-export type Preferences = { scale: 2 | 3 | 4; bubbles: boolean; sound: boolean }
+import type { Preferences } from '../../core/model'
 const defaultPrefs: Preferences = { scale: 3, bubbles: true, sound: false }
 export function stored<T>(key: string, fallback: T): T {
   try {
@@ -32,9 +32,41 @@ export const prefs = (): Preferences => ({
   ...defaultPrefs,
   ...stored('preferences', {}),
 })
-export function setPrefs(p: Preferences) {
+export function setPrefs(p: Preferences, remote = false) {
+  if (remote && JSON.stringify(prefs()) === JSON.stringify(p)) return
   remember('preferences', p)
-  window.dispatchEvent(new Event('whale-pet-preferences'))
+  window.dispatchEvent(new CustomEvent('whale-pet-preferences', { detail: { remote } }))
+}
+function hitRegion(mask: CanvasRenderingContext2D, canvas: HTMLCanvasElement, scale: number) {
+  mask.clearRect(0, 0, 64, 64)
+  mask.drawImage(canvas, 0, 0, 64, 64)
+  const rgba = mask.getImageData(0, 0, 64, 64).data,
+    paths: string[] = []
+  for (let y = 0; y < 64; y++) {
+    let x = 0
+    while (x < 64) {
+      if (!rgba[(y * 64 + x) * 4 + 3]) {
+        x++
+        continue
+      }
+      const start = x
+      while (x < 64 && rgba[(y * 64 + x) * 4 + 3]) x++
+      paths.push(
+        'M' +
+          start * scale +
+          ' ' +
+          y * scale +
+          'h' +
+          (x - start) * scale +
+          'v' +
+          scale +
+          'h-' +
+          (x - start) * scale +
+          'Z',
+      )
+    }
+  }
+  return 'path("' + paths.join(' ') + '")'
 }
 export function Player({
   pack,
@@ -55,7 +87,7 @@ export function Player({
   const ref = useRef<HTMLCanvasElement>(null)
   const target = useRef<HTMLCanvasElement>(null)
   const source = artworkUrl(pack.id, pack.url)
-  const original = source !== pack.url
+  const original = !!pack.original || source !== pack.url
   const size = 64 * scale
   const warm = useRef(new Map<string, HTMLImageElement>())
   useEffect(() => {
@@ -63,7 +95,7 @@ export function Player({
     const urls = new Set<string>()
     for (const p of warmPacks ?? []) {
       if (!['idle', 'interact_pet', 'interact_drag'].includes(p.id)) continue
-      const url = artworkUrl(p.id, p.url)
+      const url = playbackUrl(artworkUrl(p.id, p.url))
       urls.add(url)
       if (cache.has(url)) continue
       const img = new Image()
@@ -90,7 +122,7 @@ export function Player({
             { transform: 'rotate(1.5deg)' },
             { transform: 'rotate(0deg)' },
           ],
-          { duration: 800, iterations: Infinity, easing: 'ease-in-out' },
+          { duration: 960, iterations: Infinity, easing: 'ease-in-out' },
         )
       : wrapper.current?.animate?.(
           [{ transform: 'translateY(-3px)' }, { transform: 'translateY(0)' }],
@@ -107,9 +139,11 @@ export function Player({
       dead = false,
       frame = 0,
       ready = false
-    const cached = warm.current.get(source)
+    const url = playbackUrl(source)
+    const cached = warm.current.get(url)
     const img = cached ?? new Image()
     const clip = interactionClip(source)
+    const hitPaths = new Map<number, string>()
     let drawScene:
       ((ctx: CanvasRenderingContext2D, frame: number) => void) | undefined
     function draw() {
@@ -141,46 +175,23 @@ export function Player({
           h * zoom,
         )
       if (mask && target.current) {
-        mask.clearRect(0, 0, 64, 64)
-        mask.drawImage(canvas, 0, 0, 64, 64)
-        const rgba = mask.getImageData(0, 0, 64, 64).data,
-          paths: string[] = []
-        for (let y = 0; y < 64; y++) {
-          let x = 0
-          while (x < 64) {
-            if (!rgba[(y * 64 + x) * 4 + 3]) {
-              x++
-              continue
-            }
-            const start = x
-            while (x < 64 && rgba[(y * 64 + x) * 4 + 3]) x++
-            paths.push(
-              'M' +
-                start * scale +
-                ' ' +
-                y * scale +
-                'h' +
-                (x - start) * scale +
-                'v' +
-                scale +
-                'h-' +
-                (x - start) * scale +
-                'Z',
-            )
-          }
+        let path = hitPaths.get(index)
+        if (path === undefined) {
+          path = hitRegion(mask, canvas, scale)
+          hitPaths.set(index, path)
         }
-        target.current.style.clipPath = 'path("' + paths.join(' ') + '")'
+        target.current.style.clipPath = path
       }
       frame++
       if (
         !clip?.hold &&
         (!pack.loops || frame < pack.loops * pack.frames || onComplete)
       )
-        timer = setTimeout(draw, 1000 / pack.fps)
+        timer = setTimeout(draw, frameDurationMs(pack.fps))
     }
     const loaded = () => {
       if (dead) return
-      canvas.width = original ? img.naturalWidth / pack.frames : 64
+      canvas.width = original ? img.naturalWidth / (clip?.count ?? pack.frames) : 64
       canvas.height = original ? img.naturalHeight : 64
       if (original && isWebSearchArtwork(pack.id, source))
         drawScene = prepareWebSearch(img)
@@ -192,7 +203,7 @@ export function Player({
     img.onerror = () => onComplete?.()
     img.onload = loaded
     if (cached && img.complete && img.naturalWidth) loaded()
-    else if (!cached || img.complete) img.src = source
+    else if (!cached || img.complete) img.src = url
     document.addEventListener('visibilitychange', draw)
     return () => {
       dead = true
@@ -281,7 +292,9 @@ export function ActionPreview({
 const messages: Record<WorkNotice['kind'], string> = {
   approval: '有操作需要审批',
   question: '请到会话中选择或回复',
-  completed: '模型回复已完成',
+  completed: '工作已完成',
+  blocked: '工作受阻',
+  'tool-error': '工具执行出错',
   failed: '本轮执行遇到问题',
 }
 
@@ -311,7 +324,7 @@ function WorkBubble({
       }}
     >
       {messages[notice.kind]}
-      {(notice.kind === 'completed' || notice.kind === 'failed') && (
+      {(notice.kind !== 'approval' && notice.kind !== 'question') && (
         <button
           type="button"
           aria-label={failed ? '重试关闭提醒' : '关闭提醒'}
@@ -359,12 +372,14 @@ export function Pet({
   desktop = false,
   notice,
   onDismiss,
+  onWake,
   onMove,
 }: {
   packs: Pack[]
   action: string
   notice?: WorkNotice | null
   onDismiss: (id: string) => Promise<void>
+  onWake: () => void
   desktop?: boolean
   onMove?: (dx: number, dy: number) => void
 }) {
@@ -392,11 +407,13 @@ export function Pet({
   const lastPosition = useRef(pos)
   const endInteraction = useCallback(() => setInteraction(''), [])
   const cancelGesture = useCallback(() => {
-    if (gesture.current?.drag && !desktop)
-      remember('position', lastPosition.current)
+    if (gesture.current?.drag) {
+      onWake()
+      if (!desktop) remember('position', lastPosition.current)
+    }
     gesture.current = undefined
     endInteraction()
-  }, [desktop, endInteraction])
+  }, [desktop, endInteraction, onWake])
   useEffect(() => {
     const fn = () => setPref(prefs())
     window.addEventListener('whale-pet-preferences', fn)
@@ -411,6 +428,7 @@ export function Pet({
   const clamp = (x: number, max: number) =>
     Math.max(0, Math.min(x, max - 64 * pref.scale))
   function pet() {
+    onWake()
     setInteraction('interact_pet')
     if (pref.sound) beep()
     replay((v) => v + 1)
@@ -472,6 +490,7 @@ export function Pet({
             dy = e.screenY - g.y
           if (!g.drag && Math.hypot(dx, dy) < 4) return
           if (!g.drag) {
+            onWake()
             g.drag = true
             setInteraction('interact_drag')
           }

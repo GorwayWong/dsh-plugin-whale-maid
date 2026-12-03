@@ -1,4 +1,7 @@
-import { describe, it, expect } from 'vitest'
+import { Engine } from '../src/host/engine'
+import { PackManager } from '../src/core/packs'
+import { tmpdir } from 'node:os'
+import { describe, it, expect, vi } from 'vitest'
 import { PetFSM, ActionRouter, sanitize } from '../src/core/runtime'
 import { checkBinding } from '../src/core/model'
 const event = {
@@ -74,4 +77,106 @@ describe('事件与会话', () => {
     expect(f.tick(5100)).toBe('idle')
     expect(f.tick(304000)).toBe('sleep')
   })
+})
+
+it('互动唤醒后重新计时，工作与提醒由宿主继续管理', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    vi.advanceTimersByTime(300000)
+    expect(engine.snapshot().action).toBe('sleep')
+    engine.wake()
+    expect(engine.snapshot().action).toBe('idle')
+    vi.advanceTimersByTime(299999)
+    engine.wake()
+    vi.advanceTimersByTime(299999)
+    expect(engine.snapshot().action).toBe('idle')
+    vi.advanceTimersByTime(1)
+    expect(engine.snapshot().action).toBe('sleep')
+    engine.event({ ...event, toolName: 'web_search' }, 'web')
+    engine.approval('local', 'approval', true)
+    engine.wake()
+    expect(engine.snapshot()).toMatchObject({ action: 'search_web', notice: { kind: 'approval' } })
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it.each([
+  ['web_fetch', 'search_web'],
+  ['review_diff', 'custom_plugin:review'],
+  ['unknown', 'thinking'],
+])('串行恢复时 %s 立即接替工具错误，旧错误不会重播', (toolName, action) => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.router.bindings = [{ pluginId: 'review', skills: [], tools: ['review_diff'] }]
+    engine.event({ ...event, eventType: 'turn' })
+    engine.event({ ...event, toolName: 'bash' }, 'first')
+    vi.advanceTimersByTime(1300)
+    engine.event({ ...event, toolName: 'bash', status: 'error' }, 'first')
+    expect(engine.snapshot()).toMatchObject({ action: 'error', notice: { kind: 'tool-error' } })
+    engine.event({ ...event, toolName }, 'next')
+    expect(engine.snapshot().action).toBe(action)
+    engine.event({ ...event, toolName, status: 'end' }, 'next')
+    vi.advanceTimersByTime(1200)
+    expect(engine.snapshot().action).toBe('thinking')
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it('并行工具报错后可继续工作，失败回合保留最终提醒', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.event({ ...event, toolName: 'web_search' }, 'ongoing')
+    engine.event({ ...event, toolName: 'bash' }, 'failed')
+    vi.advanceTimersByTime(2400)
+    engine.event({ ...event, toolName: 'bash', status: 'error' }, 'failed')
+    expect(engine.snapshot().action).toBe('error')
+    engine.event({ ...event, toolName: 'read' }, 'next')
+    expect(engine.snapshot().action).toBe('search_files')
+    engine.event({ ...event, toolName: 'read', status: 'end' }, 'next')
+    vi.advanceTimersByTime(1200)
+    expect(engine.snapshot().action).toBe('search_web')
+    engine.event({ ...event, eventType: 'turn', status: 'error' })
+    expect(engine.snapshot()).toMatchObject({ action: 'error', notice: { kind: 'failed' } })
+    vi.advanceTimersByTime(1200)
+    expect(engine.snapshot()).toMatchObject({ action: 'idle', notice: { kind: 'failed' } })
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it('skill 加载后覆盖子工具和结果，结束后恢复仍在运行的能力', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.router.bindings = [
+      { pluginId: 'review', skills: ['review'], tools: ['grep'] },
+    ]
+    const search = { ...event, sessionId: 'other', toolName: 'web_search' }
+    const skill = { ...event, toolName: 'skill', skillName: 'review' }
+    engine.event(search, 'web')
+    engine.event(skill, 'load')
+    engine.event({ ...skill, status: 'end' }, 'load')
+    vi.advanceTimersByTime(1600)
+    engine.event({ ...event, toolName: 'grep' }, 'files')
+    engine.event({ ...event, toolName: 'grep', status: 'error' }, 'files')
+    expect(engine.snapshot().action).toBe('custom_plugin:review')
+    engine.event({ ...event, eventType: 'turn', status: 'cancel' })
+    vi.advanceTimersByTime(2000)
+    expect(engine.snapshot().action).toBe('search_web')
+    engine.event({ ...event, toolName: 'skill' }, 'unbound')
+    engine.event({ ...event, toolName: 'skill', status: 'end' }, 'unbound')
+    engine.event({ ...event, toolName: 'write_file', fileExt: '.md' }, 'docs')
+    expect(engine.snapshot().action).toBe('write_docs')
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
 })

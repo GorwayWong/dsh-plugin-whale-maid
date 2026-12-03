@@ -1,24 +1,115 @@
+import { spawn } from 'node:child_process'
+import { createReadStream } from 'node:fs'
+import { createInterface } from 'node:readline'
+import { root as packageRoot } from '../forge/forge'
 import { createServer } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { mkdir, writeFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
+import { isPreferences } from '../core/model'
 import type { Engine } from './engine'
-export async function startCompanion(engine: Engine) {
+export function launchDesktop(engine: Engine, root: string) {
+  const child = spawn(
+    join(root, 'lib/whale-pet-mac'),
+    ['--host-pid=' + process.pid],
+    {
+      stdio: ['ignore', 'pipe', 'inherit'],
+    },
+  )
+  const lines = createInterface({ input: child.stdout })
+  lines.on('line', (line) => {
+    if (line === 'ready') engine.setDesktopReady(true)
+  })
+  child.on('error', (error) =>
+    console.warn('桌宠窗口启动失败：', error.message),
+  )
+  child.on('close', () => engine.setDesktopReady(false))
+  return () => {
+    child.kill()
+  }
+}
+export async function startCompanion(engine: Engine, launchWindows?: () => void) {
   const token = randomBytes(32).toString('hex')
   const server = createServer((req, res) => {
     const auth = Buffer.from(req.headers.authorization ?? ''),
       expected = Buffer.from('Bearer ' + token)
-    if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) {
+    const prefix = '/native/' + token + '/'
+    const native = req.url?.startsWith(prefix)
+    const path = native ? req.url!.slice(prefix.length) : ''
+    if (
+      !native &&
+      (auth.length !== expected.length || !timingSafeEqual(auth, expected))
+    ) {
       res.writeHead(403).end()
       return
     }
-    if (req.method === 'POST' && req.url?.startsWith('/dismiss/')) {
-      engine.dismissResult(req.url.slice('/dismiss/'.length))
+    if (launchWindows && !native && req.method === 'POST' && req.url === '/launch') {
+      launchWindows()
       res.writeHead(204).end()
       return
     }
-    if (req.url !== '/events' || req.method !== 'GET') {
+    if (native && req.method === 'GET' && path !== 'events') {
+      if (path.startsWith('custom-sheet?')) {
+        const query = new URLSearchParams(path.slice('custom-sheet?'.length))
+        const item = engine.artwork(query.get('id') ?? '')
+        if (!item || item.hash !== query.get('v')) { res.writeHead(404).end(); return }
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' }).end(item.bytes)
+        return
+      }
+      const files: Record<string, [string, string]> = {
+        'index.html': ['companion/native.html', 'text/html; charset=utf-8'],
+        'native.js': ['companion/native.js', 'text/javascript'],
+        'companion.js': ['lib/companion.js', 'text/javascript'],
+      }
+      const file = /^assets\/[a-zA-Z0-9_-]+\.png$/.test(path)
+        ? ['lib/' + path, 'image/png']
+        : Object.hasOwn(files, path) && files[path]
+      if (!file) {
+        res.writeHead(404).end()
+        return
+      }
+      res.setHeader('Referrer-Policy', 'no-referrer')
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+      res.setHeader('Content-Security-Policy', "frame-ancestors 'none'")
+      const revisioned = /^assets\/[a-zA-Z0-9_-]+-[a-f0-9]{12}(?:-poses)?\.png$/.test(path)
+      res.setHeader('Cache-Control', revisioned ? 'private, max-age=86400, immutable' : 'no-store')
+      res.setHeader('Content-Type', file[1])
+      const stream = createReadStream(join(packageRoot, file[0]))
+      stream.on('error', () => res.writeHead(404).end())
+      stream.pipe(res)
+      return
+    }
+    if (native && req.method === 'POST' && path === 'preferences') {
+      let body = ''
+      req.on('data', (chunk) => {
+        body += chunk
+        if (body.length > 1024) req.destroy()
+      })
+      req.on('end', () => {
+        try {
+          const value = JSON.parse(body)
+          if (!isPreferences(value)) throw Error()
+          engine.setPreferences(value)
+          res.writeHead(204).end()
+        } catch {
+          res.writeHead(400).end()
+        }
+      })
+      return
+    }
+    const route = native ? '/' + path : req.url
+    if (req.method === 'POST' && route === '/wake') {
+      engine.wake()
+      res.writeHead(204).end()
+      return
+    }
+    if (req.method === 'POST' && route?.startsWith('/dismiss/')) {
+      engine.dismissResult(route.slice('/dismiss/'.length))
+      res.writeHead(204).end()
+      return
+    }
+    if (route !== '/events' || req.method !== 'GET') {
       res.writeHead(404).end()
       return
     }
@@ -35,17 +126,14 @@ export async function startCompanion(engine: Engine) {
           JSON.stringify({
             ...engine.snapshot(),
             packs: include
-              ? engine
-                  .catalog()
-                  .map((p) => ({
-                    ...p,
-                    url: p.id.startsWith('custom_plugin:')
-                      ? 'data:image/png;base64,' +
-                        engine.manager.entries
-                          .get(p.id.slice(14))
-                          ?.bytes.toString('base64')
-                      : p.url,
-                  }))
+              ? engine.catalog().map((p) => ({
+                  ...p,
+                  url: p.id.startsWith('custom_plugin:')
+                    ? native ? 'custom-sheet?' + p.url.split('?')[1] : 'data:image/png;base64,' +
+                      engine.artwork(p.id.slice(14))
+                        ?.bytes.toString('base64')
+                    : p.url,
+                }))
               : undefined,
           }) +
           '\n\n',

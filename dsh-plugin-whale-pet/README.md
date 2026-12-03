@@ -1,8 +1,8 @@
 # DSH 鲸鱼娘桌宠
 
-鲸鱼娘会跟随 DSH 会话翻书、写代码、查网页和打包 Git 邮件。插件自带 Codex 根据角色三视图绘制的像素母版，以及 12 组正式动作。点击反馈和移动桌宠各有一张动作条，合计 13 张、54 帧。使用现有素材无需生图账户。
+鲸鱼娘会跟随 DSH 会话翻书、写代码、查网页和打包 Git 邮件。插件自带 Codex 根据角色三视图绘制的像素母版，以及 13 个内置动作，共 54 帧。使用现有素材无需生图账户。
 
-内置动作默认播放透明原画。播放器按原图分辨率取帧，显示时沿用现有桌宠大小，默认画布占 192 × 192 个屏幕逻辑像素。64 × 64 像素动作包也可以继续播放。「搜索网页」以原画 6 FPS 播放握镜动作与逐点气泡，「休息」保留 2 FPS 的四个睡姿，只调整尾鳍末端。原画位于 `assets/original/`，与对应像素包的版本配对。
+内置动作默认播放透明原画。播放器按原图分辨率取帧，显示时沿用现有桌宠大小，默认画布占 192 × 192 个屏幕逻辑像素。64 × 64 像素动作包也可以继续播放。播放器将每帧的设计时长统一延长 20%。「搜索网页」每 200 毫秒切换一次握镜动作与逐点气泡，「休息」的四个睡姿每个停留 600 毫秒。原画位于 `assets/original/`，与对应像素包的版本配对。
 
 ![离线动作图鉴](docs/gallery.png)
 
@@ -17,69 +17,45 @@ dsh plugin --profile web add "link:$PWD"
 dsh web
 ```
 
-在桌面应用的插件页选择本地目录，指向这个独立仓库，即可加载同一套悬浮桌宠。网页中从账号菜单进入「设置 → 鲸鱼娘桌宠」。点击人物会微笑后回到待机，拖动期间手套保持可见，松手即放下。会话正在工作时，互动结束后继续显示工作动作。气泡只在需要审批、选择或回复，以及本轮完成或出错时出现。审批和选择保留到处理结束，完成或出错提醒可点 × 关闭。多条提醒优先显示待处理事项，结果按到达顺序逐条查看。完整回复在会话内查看。右键可以切换工作气泡和音效。坐标与显示偏好保存在该浏览器中。设置页提供母版预览、动作图鉴和扩展工坊。
+在桌面应用的插件页选择本地目录，指向这个独立仓库，即可加载同一套悬浮桌宠。网页中从账号菜单进入「设置 → 鲸鱼娘桌宠」。点击人物会微笑后回到待机，拖动期间手套保持可见，松手即放下。会话正在工作时，互动结束后继续显示工作动作。桌宠一次只显示一条工作提醒。需要审批或回复时优先提示，处理后收起。工具出错、工作完成、受阻或失败时只保留最新一条结果，可点 × 关闭。详情在 DSH 会话中查看。右键可以切换工作气泡和音效。坐标与显示偏好保存在该浏览器中。设置默认打开「桌宠外观」，可以即时调整大小、气泡和音效，选择动作并在桌宠上播放。「动作工坊」按会话和 Skill 制作动画，也可展开角色参考图。
 
-## 两种生图方式
+## Skill 动作工坊
 
-**Codex 生图。** 已交付的正式素材使用这个流程。项目级社区 Skill `generating-dot-assets` 提供透明精灵图的构图、孤立轮廓和检查指引。打开本项目后可在下一轮对话调用它。指定内置 `image_gen`，先只附 `assets/anchors/ref_front.png` 生成母版。之后每个动作分别附上 `ref_front.png` 或 `ref_side.png` 和冻结的 `whale_pixel_master.png`，要求生成单行动作条，每格完整显示一个人物。导入 Codex 生成的动作条时执行：
+母体决定角色，目标 Skill 决定表演，DSH 的 Skill 调用决定播放时机。随包的 13 个内置动作和角色参考已冻结。工坊有独立的四拍作画动画，首次调用即可播放。旧版自定义包可继续使用。
 
-```sh
-pnpm forge import-strip search_files /absolute/path/to/search-files.png
-pnpm build
-```
+在 DSH 会话中输入「用 whale-pet-skill-forge 给 code-review 做一套审阅动作」。工坊列出会话可见 Skill 和职责，提供完整角色提示词、创作分镜、每帧时长与一轮时长。生成路线沿用历史素材的 Codex 生图流程，按完整人物设定绘制，生图时依次附上朝向图与冻结像素母版。生成后用内置成片在 192px 下核对画风与清晰度。工坊默认在当前 DSH 对话内生图。得到 PNG 后可按会话工作目录中的文件路径或 base64 导入。对话无法生图时，工坊说明原因，再由 DSH 询问是否仅本次改用备用 API。确认前可查看接收方、模型、两张参考图的用途、分镜与费用提示。拒绝或取消后仍可保留分镜和已有动画。较旧客户端无法显示确认时，可在「动作工坊 → 手动制作」导入 PNG 或确认使用备用服务。生图成功后，同时保存高清原图和 64×64 像素降级版。
 
-**OpenAI 兼容 Images Edit。** 适合在终端批量重做动作。以下命令使用 zsh，输入的密钥不回显。正式生图可能计费。已有三视图时可直接从 `forge-master` 开始。
+打开「设置 → 鲸鱼娘桌宠 → 动作工坊」，复制目标 Skill 旁的调用语句即可。没有生图工具时，点「配置生图 API」，选择服务商、从密钥页取得 Key 并保存。预设为 Google Nano Banana、OpenAI GPT Image、火山方舟 Seedream、阿里云百炼千问（北京）。聊天模型可以继续用 DeepSeek。UI 保存的配置仅对当前 Host 进程有效；长期使用可在启动环境设置 `WHALE_PET_IMAGE_PROVIDER`（gemini、openai、doubao 或 qwen）和页面标明的对应密钥变量。
 
-```sh
-read -rs 'OPENAI_API_KEY?Images API Key: '
-export OPENAI_API_KEY
-export OPENAI_BASE_URL='https://api.openai.com/v1'
-export OPENAI_IMAGE_MODEL='gpt-image-1.5'
-pnpm forge forge-master
-# 查看 assets/anchors/whale_pixel_master.png，确认造型后执行
-pnpm forge forge-builtin && pnpm build
-```
+四条服务路径共用冻结的动作模板、人物原文、朝向图和像素母版。对 RGB 输出加纯品红背景并在本地去底，单独保存服务商源文件；每次生成仅发起一次生图请求。生成后在 192px 下与内置成片复核，尤其检查发束、蕾丝、画布上的细节和循环接缝。
 
-每次动作编辑上传两张 PNG，以母版固定蓝发和深裙色阶。工坊抠除色键背景与小块噪点，使用二值 Alpha，等分切帧、对齐底部，以最近邻采样到 64×64，再无抖动量化至项目 24 色。每帧主体占比须为 22%–78%，蓝色阶直方图相似度至少 0.85，相邻帧重心偏移最多 7 个像素。第一次失败后最多再试 3 次，诊断保存在 `.forge-diagnostics/`。设置页可配置当前 Host 的服务地址、模型与密钥，并重新生成像素母版。更换母版后应重新编译整套正式动作。
+生图服务每次接受一个生成任务，一次提交，最长网络等待 4 分钟。连续 3 次断连、超时或服务端暂时故障后暂停 60 秒。限流等暂时故障带有 `Retry-After` 时，会按服务商要求等待。冷却后的下一次生成会试探服务是否恢复；成功后恢复正常。若千问已生成图片，下载时遇到短时故障，只重试一次下载。失败时保留最近的有效动作，可以继续编辑分镜或导入 PNG。
 
-## 离线工坊
+原画导入规格为单行四格或六格透明 PNG，每格为 64–1024 像素正方形，整张最多 8 MiB。工坊同时编译 64×64 像素版，原画缺失时自动降级。按准确的 Skill 调用名绑定；生成后的专属包保存在当前 DSH 用户目录。设置页可以检查角色参考和预览动作。
 
-```sh
-pnpm forge slice
-pnpm forge placeholder
-pnpm test
-```
+![工坊作画动画](docs/skill-paint.gif)
 
-`slice` 自动检测原图中三视图与下方细节的分隔，按连通主体分别抠白底。`placeholder` 使用 TypeScript 画出全部动作和独立占位母版，默认写入 `assets/placeholder/`。若要用占位素材做发布模拟，可在临时检出中执行 `pnpm forge placeholder assets/builtin` 后构建。真实 Codex 动作位于 `assets/builtin/`。
+[代码审阅示例动作条](examples/skill-animation/code-review.png)可在设置页选择当前会话的代码审阅 Skill 后导入。
 
-## 为第三方插件制作动作
-
-在 DSH 对话中输入「用 whale-pet-plugin-forge 给 code-review 做一套审阅动作」。Skill 会扫描本会话的插件、Skill 和 MCP，展示视角、道具、四帧节奏、气泡及触发工具。可以回复「最后一帧红笔轻点下巴，先用占位图验证」。确认后，Host 构建并监听 `~/.dsh/whale-pet/custom-packs/code-review/`，预览三秒。随后调用匹配的 `review_diff` 或 `audit_pr` 时会播放专属动效。
-
-Agent 运行时工具为 `scan_installed_extensions` 和 `build_plugin_sprite_pack`。工具参数以及分镜规范在 [工坊 Skill](skills/whale-pet-plugin-forge/SKILL.md) 和 [ActionSpec Schema](skills/whale-pet-plugin-forge/ActionSpec.schema.json)。也可通过命令行调用：
-
-```sh
-# 通过已运行的本机 Web Host 枚举扩展。端口取自 dsh web 的启动输出。
-# 若启用身份验证，先在本机终端读入该 Host 的启动 token。
-read -rs 'DSH_WEB_TOKEN?DSH Web token: '
-export DSH_WEB_TOKEN
-pnpm forge scan_installed_extensions http://127.0.0.1:3000
-pnpm forge build_plugin_sprite_pack ./spec.json ./binding.json --placeholder
-```
-
-注册表可能只给出名称。工坊把已安装包入口可识别的工具声明与当前可见注册表求交集，结合已有绑定和 MCP 的服务器命名空间进行匹配。动态声明、歧义和当前预设不可见的名称需要在设置页或分镜中确认。开启自定义的 `DSH_HOME` 时，Host、工坊和伴侣应使用相同环境。
+[完整创作提示词与验收规范](skills/whale-pet-skill-forge/SKILL.md)
 
 ## 系统级伴侣
 
-在设置中点击「启用本机伴侣事件流」。用于 CLI 时，在相应 profile 中安装本包，并给 `whale-pet` 行添加 `config: { companion: true }`。保持 DSH 运行，在本仓库启动 Electron 伴侣：
+macOS 桌面端启用插件后会自动打开独立桌宠。桌宠随普通桌面空间显示，DSH 最小化后仍接收工作提醒，切入其他应用的原生全屏空间时让出屏幕。DSH 自身全屏时由应用内桌宠接续显示。退出宿主或停用插件会关闭伴侣。浏览器继续使用页面内桌宠。
+
+已绑定专属动效的 skill 优先于内置能力。skill 工具成功加载指令后，动效持续到回合结束或后续 skill 接替；没有绑定的 skill 使用实际工具的动作。点击和拖动结束后恢复工作动画。
+
+手动启动伴侣时，可在设置中点击「启用本机伴侣事件流」。用于 CLI 时，在相应 profile 中安装本包，并给 `whale-pet` 行添加 `config: { companion: true }`。保持 DSH 运行，在本仓库启动伴侣：
 
 ```sh
-pnpm dlx electron@38 ./companion/main.mjs
-# 若 PATH 中已有 electron，也可使用
 node ./companion/start.mjs
 ```
 
-使用独立透明置顶窗口，复用网页端 Canvas。事件流监听随机本机端口，绑定 `127.0.0.1`，启动令牌写入仅当前用户可读的文件，主进程通过 Bearer 请求连接。多个 Host 同时运行时可添加 `--host-pid=<PID>`。插件只在 Host 内判断工具类别、Git 子命令和文件后缀；会话 ID 使用进程密钥匿名化。窗口接收的是播放状态与公开的精灵图资源。
+macOS 使用 AppKit 的透明面板和系统 WKWebView，复用同一套 Canvas 动画与互动。已有构建可直接运行，重新编译需要 macOS 和 Xcode Command Line Tools；构建会生成支持 Apple Silicon 和 Intel 的通用程序。Windows 使用 Win32 分层透明窗口和 GDI+ 绘图。Windows 构建会随包生成 whale-pet-win.exe；跨平台构建缺少此文件时，首次启动会复用同一源码版本的缓存，或查找系统 .NET Framework 4.x 的 64 位、32 位编译器。也可通过 `WHALE_PET_CSC` 指定兼容编译器的绝对路径。用户本地应用数据目录不可写时改用 DSH 用户目录缓存；缺少可用编译器时由应用内桌宠接续。运行期间只保留一个伴侣进程，通过宿主管道接收状态。Linux 仍可使用系统安装的 Electron 手动启动。
+
+Windows 桌面宿主自动启动伴侣，CLI 可通过 companion: true 启用。普通应用、最大化窗口和 DSH 最小化时保持置顶；前台应用的内容覆盖整个显示器时暂停绘制并隐藏。DSH 自身全屏且拥有焦点时由应用内桌宠接续。内置动作原画不可读时优先播放同一动作的像素版；动作仍不可用时，回到当前工作动作、待机或其他可播放动作。失败素材在目录更新后可重试。点击、拖动、工作气泡和右键偏好在原生窗口内处理。Windows 实现尚待真机验证。
+
+伴侣使用系统公开的空间切换通知与窗口边界判断当前显示器是否被覆盖。普通最大化窗口保留系统工作区；无边框窗口若恰好覆盖整块显示器，也会触发避让。事件流监听随机本机端口，绑定 `127.0.0.1`，启动令牌写入仅当前用户可读的文件，原生窗口使用随机令牌限定的回环页面接收状态；手动 Electron 伴侣使用 Bearer 请求。多个 Host 同时运行时可添加 `--host-pid=<PID>`。插件只在 Host 内判断工具类别、Git 子命令和文件后缀；会话 ID 使用进程密钥匿名化。窗口接收的是播放状态与公开的精灵图资源。
 
 ## 源码与检查
 
@@ -89,7 +65,7 @@ node ./companion/start.mjs
 | `src/forge` | 三视图裁切、Images Edit、程序化绘图、量化、QA 和命令行。 |
 | `src/core` | 事件白名单、路由、优先级、会话状态、坏包隔离和目录监听。 |
 | `src/host`、`src/client`、`companion` | 两端适配器、悬浮层、设置页与本机窗口。 |
-| `skills/whale-pet-plugin-forge` | 安装到 DSH 后对 Agent 可见的工坊。 |
+| `skills/whale-pet-skill-forge` | 安装到 DSH 后对 Agent 可见的工坊。 |
 | `.agents/skills/generating-dot-assets` | 项目级 Codex 社区 Skill，固定提交与授权见下文。 |
 | `tests`、`docs` | 门禁测试、源码契约与图鉴截图。 |
 

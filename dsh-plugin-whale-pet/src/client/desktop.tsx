@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Pet } from './pet/Pet'
-import type { Pack, WorkNotice } from '../core/model'
+import { Pet, prefs, setPrefs } from './pet/Pet'
+import type { Preferences, Pack, WorkNotice } from '../core/model'
 interface Frame {
+  preferences?: Preferences
   action: string
   packs: Pack[]
   notice?: WorkNotice | null
@@ -11,6 +12,8 @@ declare global {
   interface Window {
     whale: {
       onFrame: (fn: (v: Frame) => void) => () => void
+      preferences: (p: Preferences) => void
+      wake: () => void
       dismiss: (id: string) => Promise<void>
       move: (x: number, y: number) => void
       pass: (enabled: boolean) => void
@@ -19,7 +22,20 @@ declare global {
 }
 function Desktop() {
   const [frame, set] = useState<Frame>({ action: 'idle', packs: [] })
-  useEffect(() => window.whale.onFrame(set), [])
+  useEffect(() => {
+    const sync = (ev: Event) => {
+      if (!(ev as CustomEvent).detail?.remote) window.whale.preferences(prefs())
+    }
+    window.addEventListener('whale-pet-preferences', sync)
+    const unsubscribe = window.whale.onFrame((next) => {
+      if (next.preferences) setPrefs(next.preferences, true)
+      set(next)
+    })
+    return () => {
+      window.removeEventListener('whale-pet-preferences', sync)
+      unsubscribe()
+    }
+  }, [])
   useEffect(() => {
     const moved = (e: MouseEvent) => {
       if (!e.buttons)
@@ -39,6 +55,7 @@ function Desktop() {
       action={frame.action}
       notice={frame.notice}
       onDismiss={window.whale.dismiss}
+      onWake={window.whale.wake}
       desktop
       onMove={window.whale.move}
     />

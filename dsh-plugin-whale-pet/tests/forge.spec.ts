@@ -12,6 +12,8 @@ import {
   assets,
   anchors,
   generatePlaceholders,
+  forgeAction,
+  digest,
   editImages,
 } from '../src/forge/forge'
 import {
@@ -127,4 +129,46 @@ it('Images Edit 发送两张真实参考 PNG，拒绝明文远端与重定向', 
   } finally {
     vi.unstubAllGlobals()
   }
+})
+
+it('Skill 生图使用原始双参考、完整角色原文和本次分镜', async () => {
+  const action = builtins.find(a => a.id === 'write_docs')!
+  const fetchImage = vi.fn(async (_url: string, init: RequestInit) => {
+    const form = init.body as FormData
+    const images = await Promise.all((form.getAll('image[]') as File[]).map(async f =>
+      Buffer.from(await f.arrayBuffer())))
+    expect(images).toEqual(['ref_side.png', 'whale_pixel_master.png'].map(f => readFileSync(join(anchors, f))))
+    expect(form.get('background')).toBe('transparent')
+    const prompt = String(form.get('prompt'))
+    expect(prompt).toContain(action.story)
+    const character = prompt.split('Character details and proportions for this project: ')[1]
+    expect(digest(Buffer.from(character))).toBe('1196b014a8c484cb5ee57299c513a3b314ee32ed58c815ffa35992859358014a')
+    return Response.json({ data: [{ b64_json: readFileSync(join(assets, 'original/write_docs.png')).toString('base64') }] })
+  })
+  vi.stubGlobal('fetch', fetchImage)
+  try {
+    await forgeAction(action, { key: 'fixture', baseURL: 'https://fixture.invalid' })
+    expect(fetchImage).toHaveBeenCalledTimes(1)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('兼容服务可返回同源签名地址，下载不带生成密钥，跨域地址不跟随', async () => {
+  const data = readFileSync(join(anchors,'whale_pixel_master.png'))
+  let external = false
+  const mock = vi.fn(async (url:string|URL, init:RequestInit) => {
+    if (init.method === 'POST') return Response.json({data:[{url:external ? 'https://other.invalid/file' : '/file'}]})
+    expect(new Headers(init.headers).has('authorization')).toBe(false)
+    expect(String(url)).toBe('https://fixture.invalid/file')
+    return new Response(new Uint8Array(data))
+  })
+  vi.stubGlobal('fetch',mock)
+  try {
+    const cfg = {key:'fixture', baseURL:'https://fixture.invalid/v1'}
+    expect((await editImages([], '图', cfg)).width).toBe(64)
+    external = true
+    await expect(editImages([], '图', cfg)).rejects.toThrow('其他站点')
+    expect(mock).toHaveBeenCalledTimes(3)
+  } finally { vi.unstubAllGlobals() }
 })

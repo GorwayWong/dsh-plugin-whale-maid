@@ -1,8 +1,9 @@
-import { safeId, type Binding } from './model'
+import { workshopSkill, safeId, type Binding } from './model'
 export type PetEvent = {
   sessionId: string
   eventType: 'turn' | 'tool'
   status: 'start' | 'end' | 'error' | 'cancel'
+  blocked?: boolean
   pluginId?: string
   skillName?: string
   toolName?: string
@@ -66,14 +67,23 @@ export function sanitize(
 }
 export class ActionRouter {
   constructor(public bindings: Binding[] = []) {}
+  skillAction(name?: string) {
+    if (name === workshopSkill) return 'skill_paint'
+    if (!name) return undefined
+    const matches = this.bindings.filter((binding) =>
+      binding.skills.includes(name),
+    )
+    if (matches.length === 1) return 'custom_plugin:' + matches[0].pluginId
+  }
   route(e: PetEvent): string {
     if (e.status === 'error') return 'error'
     if (e.eventType === 'turn')
       return e.status === 'end' ? 'success' : 'thinking'
+    const skill = this.skillAction(e.skillName)
+    if (skill) return skill
     const matches = this.bindings.filter(
       (b) =>
         b.pluginId === e.pluginId ||
-        (e.skillName && b.skills.includes(e.skillName)) ||
         (e.toolName && b.tools.includes(e.toolName)),
     )
     if (matches.length === 1) return 'custom_plugin:' + matches[0].pluginId
@@ -92,15 +102,27 @@ export class ActionRouter {
     return 'thinking'
   }
 }
-function priority(action: string) {
-  if (action === 'error' || action === 'success') return 0
-  if (action.startsWith('interact_')) return 1
-  if (action.startsWith('custom_plugin:')) return 2
-  if (['idle', 'sleep'].includes(action)) return 5
-  return action === 'thinking' ? 4 : 3
+const rank = {
+  interaction: 0,
+  skill: 1,
+  result: 2,
+  ability: 3,
+  thinking: 4,
+  idle: 5,
+}
+function priority(action: string, source?: 'skill' | 'tool-result' | 'preview') {
+  if (source === 'preview') return rank.interaction
+  if (source === 'skill') return rank.skill
+  if (source === 'tool-result') return rank.ability
+  if (action === 'error' || action === 'success') return rank.result
+  if (action.startsWith('interact_')) return rank.interaction
+  // Skill priority is assigned by the invocation, not by the artwork ID.
+  if (['idle', 'sleep'].includes(action)) return rank.idle
+  return action === 'thinking' ? rank.thinking : rank.ability
 }
 interface Activity {
   action: string
+  priority: number
   expires: number
   seq: number
 }
@@ -109,21 +131,54 @@ export class PetFSM {
   private seq = 0
   private changed: number
   private touched: number
+  private currentKey?: string
+  private currentPriority = priority('idle')
   action = 'idle'
   constructor(now = Date.now()) {
     this.changed = now - 1200
     this.touched = now
   }
-  start(key: string, action: string, now: number, duration = Infinity) {
+  start(
+    key: string,
+    action: string,
+    now: number,
+    duration = Infinity,
+    source?: 'skill' | 'tool-result' | 'preview',
+  ) {
     this.touched = now
-    this.active.set(key, { action, expires: now + duration, seq: ++this.seq })
+    this.active.set(key, {
+      action,
+      priority: priority(action, source),
+      expires: now + duration,
+      seq: ++this.seq,
+    })
+    return this.tick(now)
+  }
+  isAction(key: string, action: string) {
+    return this.active.get(key)?.action === action
+  }
+  wake(now: number) {
+    this.touched = now
+    if (this.active.get('preview')?.action === 'sleep') this.active.delete('preview')
+    if (this.action === 'sleep') this.changed = -Infinity
     return this.tick(now)
   }
   end(key: string, now: number) {
     const entry = this.active.get(key)
-    if (entry) entry.expires = now + 800
+    if (key !== this.currentKey) this.active.delete(key)
+    else if (entry) entry.expires = Math.min(entry.expires, now + 800)
     this.touched = now
     return this.tick(now)
+  }
+  dismissToolResult(session: string) {
+    const key = session + '/turn/tool-result'
+    this.active.delete(key)
+    // New work can replace displayed feedback immediately, even during its dwell.
+    if (this.currentKey === key) this.changed = -Infinity
+  }
+  toolResult(session: string, callKey: string, action: 'success' | 'error', now: number) {
+    this.active.delete(callKey)
+    return this.start(session + '/turn/tool-result', action, now, 1200, 'tool-result')
   }
   endSession(session: string, now: number) {
     for (const key of this.active.keys())
@@ -132,15 +187,22 @@ export class PetFSM {
   tick(now: number) {
     for (const [key, v] of this.active)
       if (v.expires <= now) this.active.delete(key)
-    const winner = [...this.active.values()].sort(
-      (a, b) => priority(a.action) - priority(b.action) || b.seq - a.seq,
+    const winner = [...this.active.entries()].sort(
+      ([, a], [, b]) => a.priority - b.priority || b.seq - a.seq,
     )[0]
     const next =
-      winner?.action ?? (now - this.touched >= 300000 ? 'sleep' : 'idle')
+      winner?.[1].action ?? (now - this.touched >= 300000 ? 'sleep' : 'idle')
+    const rank = winner?.[1].priority ?? priority(next)
+    if (next === this.action) {
+      this.currentPriority = rank
+      this.currentKey = winner?.[0]
+    }
     if (
       next !== this.action &&
-      (priority(next) < priority(this.action) || now - this.changed >= 1200)
+      (rank < this.currentPriority || now - this.changed >= 1200)
     ) {
+      this.currentKey = winner?.[0]
+      this.currentPriority = rank
       this.action = next
       this.changed = now
     }

@@ -4,7 +4,7 @@ export function isWebSearchArtwork(id: string, url: string) {
   return (
     id === 'search_web' &&
     url.slice(url.lastIndexOf('/') + 1) ===
-      'search_web-original-840f611a6668.png'
+      'search_web-original-04f4b85da27a.png'
   )
 }
 

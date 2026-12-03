@@ -5,7 +5,18 @@ import { fileURLToPath } from 'node:url'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 const dir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'whale-pet'),
   here = dirname(fileURLToPath(import.meta.url))
-let win, latest, dismissResult
+app.setPath('userData', join(dir, 'companion-profile'))
+let win, latest, postAction, rendererReady = false, shown = false
+function present() {
+  if (!rendererReady || !latest || win.isDestroyed()) return
+  win.webContents.send('whale:frame', latest)
+  if (!shown) {
+    shown = true
+    win.showInactive()
+    process.send?.('ready')
+  }
+}
+process.on('disconnect', () => app.quit())
 const stop = new AbortController()
 async function connect() {
   const files = (await readdir(dir)).filter((n) =>
@@ -32,12 +43,12 @@ async function connect() {
         redirect: 'error',
       })
       if (!response.ok) continue
-      dismissResult = async (id) => {
-        const result = await fetch('http://127.0.0.1:' + port + '/dismiss/' + encodeURIComponent(id), {
+      postAction = async (path) => {
+        const result = await fetch('http://127.0.0.1:' + port + path, {
           method: 'POST', headers: { Authorization: 'Bearer ' + token },
           signal: stop.signal, redirect: 'error',
         })
-        if (!result.ok) throw Error('无法关闭提醒')
+        if (!result.ok) throw Error('桌宠请求失败')
       }
       let pending = ''
       for await (const bytes of response.body) {
@@ -59,9 +70,10 @@ async function connect() {
                 }))
               : (latest?.packs ?? []),
           }
-          if (!win.isDestroyed()) win.webContents.send('whale:frame', latest)
+          present()
         }
       }
+      app.quit()
       return
     } catch {
       if (stop.signal.aborted) return
@@ -81,15 +93,17 @@ app
     }).workArea
     const clamp = (n, lo, hi) => Math.max(lo, Math.min(n, hi))
     win = new BrowserWindow({
+      show: false,
+      acceptFirstMouse: true,
       width: 266,
       height: 282,
       x: clamp(
-        Number(pos.x) || area.x + area.width - 266,
+        Number.isFinite(pos.x) ? pos.x : area.x + area.width - 266,
         area.x,
         area.x + area.width - 266,
       ),
       y: clamp(
-        Number(pos.y) || area.y + area.height - 282,
+        Number.isFinite(pos.y) ? pos.y : area.y + area.height - 282,
         area.y,
         area.y + area.height - 282,
       ),
@@ -106,16 +120,25 @@ app
         nodeIntegration: false,
       },
     })
+    win.setIgnoreMouseEvents(true, { forward: true })
+    win.webContents.on('render-process-gone', () => app.quit())
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     win.webContents.on('will-navigate', (e) => e.preventDefault())
     ipcMain.on('whale:ready', (e) => {
-      if (latest && e.sender === win.webContents)
-        e.sender.send('whale:frame', latest)
+      if (e.sender !== win.webContents) return
+      rendererReady = true
+      present()
+    })
+    ipcMain.on('whale:preferences', (e, p) => {
+      if (e.sender === win.webContents) process.send?.(p)
+    })
+    ipcMain.on('whale:wake', (e) => {
+      if (e.sender === win.webContents) postAction?.('/wake').catch(console.warn)
     })
     ipcMain.handle('whale:dismiss', (e, id) => {
-      if (e.sender !== win.webContents || typeof id !== 'string' || !dismissResult)
+      if (e.sender !== win.webContents || typeof id !== 'string' || !postAction)
         throw Error('无法关闭提醒')
-      return dismissResult(id)
+      return postAction('/dismiss/' + encodeURIComponent(id))
     })
     ipcMain.on('whale:pass', (e, v) => {
       if (e.sender === win.webContents)
@@ -125,7 +148,11 @@ app
       if (e.sender !== win.webContents || ![dx, dy].every(Number.isFinite))
         return
       const [x, y] = win.getPosition()
-      win.setPosition(Math.round(x + dx), Math.round(y + dy))
+      const bounds = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+      win.setPosition(
+        clamp(Math.round(x + dx), bounds.x, bounds.x + bounds.width - 266),
+        clamp(Math.round(y + dy), bounds.y, bounds.y + bounds.height - 282),
+      )
     })
     win.on('moved', () => {
       const [x, y] = win.getPosition()

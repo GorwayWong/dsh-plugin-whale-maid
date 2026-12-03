@@ -1,20 +1,24 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { constants } from 'node:fs'
+import { open, readFile, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
+import { isImageProvider, imageProviders, type ImageDestination } from '../core/image-providers'
+import { ImageCircuit, ImageServiceError } from '../forge/image-service'
 import { Engine } from './engine'
 import { PackManager, PackWatcher } from '../core/packs'
 import { sanitize } from '../core/runtime'
-import { safeId, propose, checkSpec, checkBinding } from '../core/model'
+import { safeId, propose, checkSpec, workshopSkill } from '../core/model'
 import {
   anchors,
   root,
   customRoot,
-  buildCustom,
-  forgePixelMaster,
+  buildCustom, imageKey, imageEndpoint,
+  skillPackId, importSkillStrip,
   type ImageConfig,
 } from '../forge/forge'
-import { startCompanion } from './companion'
+import { launchWindows } from './windows'
+import { launchDesktop, startCompanion } from './companion'
 interface Agent {
   session: { id: string }
 }
@@ -45,6 +49,7 @@ interface Context {
   get(
     key: 'agentPresets',
   ): { serviceFor(agent: Agent, key: string): unknown } | undefined
+  get(key: 'userQuestions'): Context['userQuestions']
   get(key: 'agents'): { list(): Agent[] } | undefined
   on(name: 'agent/created', fn: (event: { agent: Agent }) => void): void
   on(
@@ -79,6 +84,13 @@ interface Context {
     getAll?(agent?: Agent): { name: string }[]
     schemas?(agent?: Agent): { name: string }[]
     register(tool: Tool): void
+  }
+  userQuestions?: {
+    ask(request: {
+      agent: Agent; signal: AbortSignal
+      questions: { id:string; question:string; detail:string; options:{label:string}[]
+        intent:{ kind:'approval'; approve:string; reject:string } }[]
+    }): Promise<{ answers:{ id:string; selected:string[]; custom?:string }[] }>
   }
   skills?: {
     list(options: {
@@ -282,26 +294,18 @@ export async function scanInstalled(
       )
   return { extensions: rows, candidates: names, unavailable }
 }
-function discovery(ctx: Context, agent?: Agent): ScanContext {
-  const preset = agent ? ctx.get('agentPresets') : undefined
-  function service<K extends keyof ScanContext>(
-    key: K,
-  ): ScanContext[K] | undefined {
-    return (
-      (agent &&
-        (preset?.serviceFor(agent, key) as ScanContext[K] | undefined)) ??
-      ctx.get(key)
-    )
-  }
+async function visibleSkills(ctx: Context, engine: Engine, agent?: Agent) {
+  const cwd = agent && await ctx.get('workingDirectory')?.ensure(agent)
+  const registry = (agent && ctx.get('agentPresets')?.serviceFor(agent, 'skills') as Context['skills']) ?? ctx.get('skills')
+  const rows = await registry?.list({ cwd, scope: agent }) ?? []
   return {
-    profileContext: ctx.get('profileContext'),
-    pluginManager: ctx.get('pluginManager'),
-    loader: ctx.get('loader'),
-    skills: service('skills'),
-    mcpManager: service('mcpManager'),
-    tools: service('tools'),
-    commands: service('commands'),
-    workingDirectory: ctx.get('workingDirectory'),
+    references: { front: join(anchors, 'ref_front.png'), side: join(anchors, 'ref_side.png'),
+      master: join(anchors, 'whale_pixel_master.png'), idle: join(root, 'assets/original/idle.png'), writeDocs: join(root, 'assets/original/write_docs.png') },
+    extensions: rows.filter(s => safeId(s.name) && s.name !== workshopSkill).map(s => ({
+      id: skillPackId(s.name), name: s.name, description: s.description, kind: 'skill',
+      existingAction: engine.router.skillAction(s.name),
+      built: !!engine.router.skillAction(s.name),
+    })),
   }
 }
 export const name = 'whale-pet'
@@ -315,16 +319,68 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       starting: Promise<void> | undefined
     const enable = () =>
       (starting ??= (async () => {
-        stopLocal = await startCompanion(engine)
+        stopLocal = await startCompanion(engine, process.platform === 'win32' ? windowsDesktop : undefined)
       })().catch((e) => {
         starting = undefined
         throw e
       }))
-    if (options.companion) await enable()
-    let cfg: ImageConfig = {}
+    let stopDesktop: (() => void) | undefined
+    // Windows uses inherited pipes. Starting its window needs no HTTP listener.
+    const windowsDesktop = () => (stopDesktop ??= launchWindows(engine, root, () => {
+      stopDesktop = undefined
+    }))
+    const macDesktop = process.platform === 'darwin' && !!process.env.DSH_CLIENT_VERSION
+    if (macDesktop) {
+      try {
+        await enable()
+        stopDesktop = launchDesktop(engine, root)
+      } catch (err) {
+        console.warn('桌宠使用应用内显示：', err)
+      }
+    } else if (process.platform === 'win32' && (process.env.DSH_CLIENT_VERSION || options.companion)) {
+      windowsDesktop()
+      if (options.companion) await enable()
+    } else if (options.companion) await enable()
+    const initialProvider = process.env.WHALE_PET_IMAGE_PROVIDER
+    let cfg: ImageConfig = { provider: isImageProvider(initialProvider) ? initialProvider : 'openai' }
+    let imageCircuit = new ImageCircuit()
+    const editsConfigured = () => !!imageKey(cfg)
+    const modelHint = '优先使用当前 DSH 对话中具备图像生成能力的模型或工具，生成后导入透明 PNG。对话无法生图时，可请用户选择是否改用生图 API。'
+    let configRevision = 0
+    function destination(): ImageDestination {
+      const provider = cfg.provider ?? 'openai'
+      const model = cfg.model || (provider === 'openai' && process.env.OPENAI_IMAGE_MODEL) || imageProviders[provider].model
+      const service = imageProviders[provider].name
+      const host = (provider === 'openai' ? imageEndpoint(cfg.baseURL) : new URL(imageProviders[provider].endpoint)).host
+      return { service, model, host, revision: configRevision }
+    }
+    const asking = new Set<string>()
+    async function askForApi(ex: Execution, skillName: string, story: string) {
+      const questions = ctx.get('userQuestions')
+      if (!ex.agent || !questions?.ask)
+        return '此客户端无法在当前会话确认。可在设置的「动作工坊」查看接收方并手动生成，或导入 PNG。'
+      const session = ex.agent.session.id
+      if (asking.has(session)) return '当前会话已有一项生图确认，请先处理。'
+      asking.add(session)
+      try {
+        const { service, model, host } = destination()
+        const approve = '仅本次使用 API', reject = '保留分镜'
+        const answer = await questions.ask({ agent: ex.agent, signal: ex.signal, questions: [{
+          id: 'generate', question: '为 ' + skillName + ' 改用生图 API 吗？',
+          detail: '接收方为 ' + service + '（' + host + '），模型为 ' + model + '。将发送角色朝向图、像素母版和本次动作提示词。服务商可能按次计费。\n本次分镜：' + story,
+          options: [{label:reject}, {label:approve}], intent:{kind:'approval', approve, reject},
+        }] })
+        const choice = answer.answers[0]
+        if (!ex.signal?.aborted && answer.answers.length === 1 && choice?.id === 'generate' &&
+            !choice.custom && choice.selected.length === 1 && choice.selected[0] === approve) return
+        return '已保留分镜，本次没有调用生图 API。'
+      } catch {
+        return '未收到本次授权。分镜可继续使用，也可在设置的「动作工坊」手动生成或导入。'
+      } finally { asking.delete(session) }
+    }
     const note = (ex: Execution, status: 'start' | 'end' | 'error') => {
       const skills = new Set(
-        [...manager.entries.values()].flatMap((v) => v.binding.skills),
+        [workshopSkill, ...engine.router.bindings.flatMap((v) => v.skills)],
       )
       const e = sanitize(
         engine.session(ex.agent?.session.id ?? 'global'),
@@ -337,7 +393,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       engine.event(e, ex.callId)
     }
     ctx.on('tools/execute', async (ex, next) => {
-      note(ex, 'start')
+      try { note(ex, 'start') } catch { /* Animation observers must allow dispatch. */ }
       return next()
     })
     ctx.on('tools/result', (ex, r) => {
@@ -358,8 +414,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         const origin = e.data.source
         if (
           origin?.kind === 'skill-invocation' &&
-          origin.name &&
-          engine.router.bindings.some((b) => b.skills.includes(origin.name!))
+          safeId(origin.name)
         )
           engine.event(
             {
@@ -368,7 +423,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
               status: 'start',
               skillName: origin.name,
             },
-            'skill',
+            'loaded-skill',
           )
         return
       }
@@ -377,6 +432,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       engine.event({
         sessionId: engine.session(session.id),
         eventType: 'turn',
+        blocked: k === 'blocked',
         status:
           e.type === 'turn/start'
             ? 'start'
@@ -388,14 +444,14 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       })
     })
     const skill = await readFile(
-      join(root, 'skills/whale-pet-plugin-forge/SKILL.md'),
+      join(root, 'skills/whale-pet-skill-forge/SKILL.md'),
       'utf8',
     )
     const definition = {
-      name: 'whale-pet-plugin-forge',
+      name: workshopSkill,
       source: 'runtime',
       provider: name,
-      description: '为已安装扩展设计鲸鱼娘专属像素动效。',
+      description: '为当前可见 Skill 设计、生成和导入鲸鱼伙伴专属动画。',
       content: skill.replace(/^---[\s\S]*?---\s*/, ''),
     }
     ctx.inject(['skills'], (s) => {
@@ -411,14 +467,74 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
     }
     ctx.on('agent/created', ({ agent }) => attachSkill(agent))
     for (const agent of ctx.get('agents')?.list() ?? []) attachSkill(agent)
-    async function build(a: Record<string, unknown>) {
-      return buildCustom(
-        checkSpec(a.spec),
-        checkBinding(a.binding),
-        a.placeholder === true,
-        manager.directory,
-        cfg,
-      )
+    async function publishPack(id: string) {
+      const changed = await manager.reload()
+      if (changed.length) engine.refresh(changed)
+      if (manager.issues.has(id) || !manager.entries.has(id)) throw Error('动作包加载失败')
+      return id
+    }
+    async function build(a: Record<string, unknown>, agent?: Agent,
+      confirm?: (story: string) => Promise<string | undefined>, signal?: AbortSignal) {
+      const row = (await visibleSkills(ctx, engine, agent)).extensions.find(s => s.name === a.skill_name)
+      if (!row) throw Error('目标 Skill 当前不可见')
+      if (a.png_base64 === undefined && a.png_path === undefined && a.placeholder !== true &&
+          (!confirm || !editsConfigured())) {
+        if (row.existingAction) engine.preview(row.existingAction)
+        const current = row.existingAction ? '已使用该 Skill 的已有专属动画。' : '当前没有该 Skill 的专属动画。'
+        return current + modelHint + (!editsConfigured() ? '备用 API 尚未配置。如用户愿意使用，请到「生图 API」设置密钥。' : '')
+      }
+      const spec = checkSpec(a.spec)
+      if (spec.id !== row.id) throw Error('分镜与目标 Skill 不匹配')
+      const binding = { pluginId: row.id, tools: [], skills: [row.name] }
+      if (a.png_path !== undefined) {
+        if (!agent || typeof a.png_path !== 'string' || a.png_base64 !== undefined) throw Error('需要当前会话中的单个 PNG 文件')
+        const dir = await ctx.get('workingDirectory')?.ensure(agent, signal)
+        if (!dir) throw Error('当前会话没有可用工作目录，请从设置页导入 PNG')
+        const base = await realpath(dir), path = await realpath(resolve(base, a.png_path))
+        const rel = relative(base, path)
+        if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) throw Error('只可导入当前会话工作目录中的 PNG')
+        const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
+        let bytes: Buffer
+        try {
+          const st = await handle.stat()
+          if (!st.isFile() || st.size > 8 * 1024 * 1024) throw Error('需要 8 MiB 以内的 PNG 文件')
+          bytes = Buffer.alloc(st.size)
+          let offset = 0
+          while (offset < bytes.length) {
+            signal?.throwIfAborted()
+            const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset)
+            if (!bytesRead) throw Error('PNG 文件读取不完整，请在生成完成后导入')
+            offset += bytesRead
+          }
+        } finally { await handle.close() }
+        return publishPack(await importSkillStrip(spec, binding, bytes, manager.directory))
+      }
+      if (a.png_base64 !== undefined) {
+        if (typeof a.png_base64 !== 'string' || a.png_base64.length > 11184812) throw Error('图片过大')
+        return publishPack(await importSkillStrip(spec, binding, Buffer.from(a.png_base64, 'base64'), manager.directory))
+      }
+      if (a.placeholder === true) return engine.previewSample(spec)
+      try {
+        imageCircuit.assertAvailable()
+        const target = destination()
+        const current: ImageConfig = { ...cfg, key:imageKey(cfg), model:target.model, signal,
+          baseURL:cfg.provider === 'openai' ? imageEndpoint(cfg.baseURL).href : undefined }
+        if (!confirm) return modelHint
+        const decision = await confirm(spec.story)
+        if (decision) return decision
+        const latest = destination()
+        if (signal?.aborted || target.revision !== latest.revision || target.host !== latest.host ||
+            target.model !== latest.model || current.key !== imageKey(cfg))
+          return '请求已取消或生图配置已改变。请重新确认，本次没有提交。'
+        return await publishPack(await imageCircuit.run(() => buildCustom(spec, binding, false, manager.directory, current)))
+      } catch (err) {
+        const fallback = engine.router.skillAction(row.name)
+        if (fallback && engine.catalog().some(pack => pack.id === fallback)) {
+          engine.preview(fallback)
+          return (err instanceof ImageServiceError ? err.message : '本次生成失败。') + '已恢复已有专属动画。' + modelHint
+        }
+        return (err instanceof ImageServiceError ? err.message : '本次生成失败，请检查服务配置和返回的动作条。') + modelHint
+      }
     }
     ctx.inject(['tools'], (s) => {
       const register = (
@@ -435,7 +551,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             properties,
             additionalProperties: false,
             required: Object.keys(properties).filter(
-              (k) => k !== 'placeholder',
+              (k) => k === 'skill_name' || (k === 'spec' && name === 'request_skill_sprite_api'),
             ),
           },
           output: {
@@ -445,31 +561,37 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
           execute: fn,
         })
       register(
-        'scan_installed_extensions',
-        '扫描当前会话可见的插件、Skill 和 MCP，返回工具候选与已生成状态。',
-        {},
-        async (_, ex) =>
-          JSON.stringify(
-            await scanInstalled(discovery(s, ex.agent), manager, ex.agent),
-          ),
+        'list_animation_skills', '列出调用者可见的 Skill、职责与角色参考图路径。', {},
+        async (_, ex) => JSON.stringify({ imagesEditConfigured: editsConfigured(),
+          guidance: modelHint + '调用 request_skill_sprite_api 会向用户显示一次性确认。',
+          ...await visibleSkills(s, engine, ex.agent) }),
       )
       register(
-        'build_plugin_sprite_pack',
-        '根据已确认的分镜和绑定生成专属动效。',
+        'build_skill_sprite_pack', '导入当前对话生成的透明 PNG，或预览已有动作。',
         {
+          skill_name: { type: 'string', description: '准确 Skill 名' },
           spec: { type: 'string', description: 'ActionSpec JSON' },
-          binding: { type: 'string', description: 'Binding JSON' },
-          placeholder: { type: 'boolean', description: '离线绘图' },
+          png_base64: { type: 'string', description: '可选，透明 PNG 的 base64' },
+          png_path: { type: 'string', description: '当前会话工作目录内的 PNG 路径，与 png_base64 二选一' },
+          placeholder: { type: 'boolean', description: '显式离线预览' },
         },
-        async (a) =>
-          build({
-            ...a,
-            spec: JSON.parse(String(a.spec)),
-            binding: JSON.parse(String(a.binding)),
-          }),
+        async (a, ex) => build({ ...a, spec: a.spec === undefined ? undefined : JSON.parse(String(a.spec)) }, ex.agent, undefined, ex.signal),
       )
+      register('request_skill_sprite_api', '当前对话无法完成生图时，请宿主询问用户是否仅本次改用外部生图 API。确认后才提交一次。',
+        { skill_name:{type:'string',description:'准确 Skill 名'}, spec:{type:'string',description:'本次分镜 ActionSpec JSON'} },
+        async (a, ex) => build({ skill_name:a.skill_name, spec:JSON.parse(String(a.spec)) }, ex.agent,
+          story => askForApi(ex, String(a.skill_name), story), ex.signal))
     })
     ctx.inject(['connection'], (s) => {
+      const sessions = () => [...new Map((s.get('agents')?.list() ?? []).map(agent =>
+        [agent.session.id, agent] as const)).values()]
+      const selected = (session: unknown) => {
+        const agents = sessions()
+        if (!session && agents.length <= 1) return agents[0]
+        const agent = agents.find(a => a.session.id === session)
+        if (!agent) throw Error('请选择目标会话')
+        return agent
+      }
       const route = (
         path: string,
         method: string,
@@ -483,9 +605,9 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             fetch: async (req) => {
               try {
                 return await fn(req)
-              } catch {
+              } catch (err) {
                 return Response.json(
-                  { error: '请求失败，请检查输入、凭据或资源状态。' },
+                  { error: err instanceof ImageServiceError ? err.message : '请求失败，请检查输入、凭据或资源状态。' },
                   { status: 400 },
                 )
               }
@@ -502,7 +624,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       )
       route('catalog', 'GET', () => Response.json(engine.catalog()))
       route('sheet', 'GET', (req) => {
-        const item = manager.entries.get(
+        const item = engine.artwork(
           new URL(req.url).searchParams.get('id') ?? '',
         )
         return item
@@ -529,15 +651,18 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
           },
         )
       })
-      route('extensions', 'GET', async () =>
-        Response.json(
-          await scanInstalled(
-            discovery(s, s.get('agents')?.list().at(-1)),
-            manager,
-            s.get('agents')?.list().at(-1),
-          ),
-        ),
-      )
+      route('image-config', 'GET', () => {
+        const provider = cfg.provider ?? 'openai'
+        let display: ImageDestination | undefined
+        try { display = destination() } catch { /* Allow correcting a malformed environment endpoint in settings. */ }
+        return Response.json({ destination:display, provider, configured: editsConfigured(), model: cfg.model || (provider === 'openai' && process.env.OPENAI_IMAGE_MODEL) || imageProviders[provider].model, baseURL: cfg.baseURL || '' })
+      })
+      route('extensions', 'GET', async req => {
+        const ids = sessions().map(a => a.session.id)
+        const session = new URL(req.url).searchParams.get('session')
+        if (!session && ids.length > 1) return Response.json({ sessions: ids, imagesEditConfigured: editsConfigured(), extensions: [] })
+        return Response.json({ sessions: ids, imagesEditConfigured: editsConfigured(), ...await visibleSkills(s, engine, selected(session)) })
+      })
       route('action', 'POST', async (req) => {
         if (
           req.headers.get('content-type')?.split(';')[0] !== 'application/json'
@@ -545,6 +670,12 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
           return new Response(null, { status: 415 })
         const a = (await req.json()) as Record<string, unknown>
         switch (a.op) {
+          case 'wake':
+            engine.wake()
+            break
+          case 'preferences':
+            engine.setPreferences(a.value)
+            break
           case 'dismiss-notice':
             if (typeof a.id !== 'string') throw Error('无效提醒')
             engine.dismissResult(a.id)
@@ -559,35 +690,45 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
               typeof a.key !== 'string'
             )
               throw Error()
-            if (
-              a.baseURL &&
-              a.baseURL !==
-                (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1') &&
-              !a.key
-            )
-              throw Error()
-            cfg = { baseURL: a.baseURL, model: a.model, key: a.key }
+            const provider = a.provider ?? 'openai'
+            if (!isImageProvider(provider) || (provider !== 'openai' && a.baseURL)) throw Error()
+            if (provider === 'openai') imageEndpoint(a.baseURL)
+            const key = a.key.trim() || ((cfg.provider ?? 'openai') === provider && (cfg.baseURL || '') === a.baseURL ? cfg.key : undefined)
+            if (a.baseURL && a.baseURL !== (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1') && !key)
+              throw new ImageServiceError('更改兼容 API 地址时，请同时填写该地址的密钥。')
+            if (!key && !process.env[imageProviders[provider].env]) throw new ImageServiceError('请粘贴所选服务商的 API Key，或设置对应环境变量。')
+            if (provider !== cfg.provider || a.baseURL !== (cfg.baseURL || '') || a.model.trim() !== (cfg.model || '') || key !== cfg.key) {
+              imageCircuit = new ImageCircuit()
+              configRevision++
+            }
+            cfg = { provider, baseURL: a.baseURL, model: a.model.trim(), key }
             break
           }
-          case 'master':
-            await forgePixelMaster(cfg)
-            break
           case 'companion':
+            if (process.platform === 'win32') windowsDesktop()
             await enable()
             break
+          case 'build-api': {
+            const offered = a.destination as ImageDestination | undefined
+            const confirm = async () => {
+              const now = destination()
+              return offered && offered.revision === now.revision && offered.model === now.model &&
+                offered.host === now.host && offered.service === now.service ? undefined : '服务配置已改变，请重新查看并确认。'
+            }
+            return Response.json({ result: await build({ skill_name:a.skill_name, spec:a.spec }, selected(a.session), confirm, req.signal) })
+          }
           case 'build':
-            await build(a)
-            break
+            return Response.json({ result: await build({skill_name:a.skill_name, spec:a.spec, png_base64:a.png_base64, placeholder:a.placeholder}, selected(a.session)) })
           case 'propose': {
             const row = (
-              await scanInstalled(
-                discovery(s, s.get('agents')?.list().at(-1)),
-                manager,
-                s.get('agents')?.list().at(-1),
+              await visibleSkills(
+                s,
+                engine,
+                selected(a.session),
               )
             ).extensions.find((r) => r.id === a.id)
             if (!row) throw Error()
-            return Response.json(propose(row.id, row.tools, row.description))
+            return Response.json(propose(row.id, [row.name], row.description))
           }
           default:
             throw Error()
@@ -597,6 +738,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
     })
     return async () => {
       for (const detach of presetSkills.values()) detach()
+      stopDesktop?.()
       await stopWatch()
       await starting
       await stopLocal?.()

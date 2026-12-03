@@ -115,6 +115,7 @@ export function pixelPostprocess(
   input: PNG,
   frames: number,
   master?: PNG,
+  preserveMotion = false,
 ): PNG {
   if (![1, 4, 6].includes(frames) || input.width < frames)
     throw Error('无效帧数')
@@ -173,6 +174,13 @@ export function pixelPostprocess(
     if (l > r || t > b) throw Error('存在空帧')
     return { l, r, t, b }
   })
+  if (preserveMotion && w % frames === 0) {
+    const stride = w / frames
+    const left = Math.min(...bounds.map((v, i) => v.l - i * stride))
+    const right = Math.max(...bounds.map((v, i) => v.r - i * stride))
+    const top = Math.min(...bounds.map(v => v.t)), bottom = Math.max(...bounds.map(v => v.b))
+    bounds.forEach((v, i) => Object.assign(v, { l: i * stride + left, r: i * stride + right, t: top, b: bottom }))
+  }
   const ratio = Math.min(
     56 / Math.max(...bounds.map((k) => k.r - k.l + 1)),
     52 / Math.max(...bounds.map((k) => k.b - k.t + 1)),
@@ -226,7 +234,7 @@ export function pixelPostprocess(
   }
   return out
 }
-export function qaCheck(sheet: PNG, master: PNG, frames: number) {
+export function qaCheck(sheet: PNG, master: PNG, frames: number, allowTravel = false) {
   if (
     sheet.width !== 64 * frames ||
     sheet.height !== 64 ||
@@ -266,7 +274,7 @@ export function qaCheck(sheet: PNG, master: PNG, frames: number) {
       m.hist.reduce((s, v, j) => s + v * base[j], 0) /
       (norm(base) * norm(m.hist))
     if (!(sim >= 0.85)) throw Error('主色相似度异常 ' + sim.toFixed(3))
-    if (prev && Math.hypot(m.x - prev.x, m.y - prev.y) > 7)
+    if (!allowTravel && prev && Math.hypot(m.x - prev.x, m.y - prev.y) > 7)
       throw Error('相邻帧重心异常')
     prev = m
   }
@@ -284,7 +292,8 @@ export async function retryQA(
       validate(value)
       return value
     } catch (e) {
-      if (value) save(join(diagnostics, 'failed-' + i + '.png'), value)
+      if (!value) throw e
+      save(join(diagnostics, 'failed-' + i + '.png'), value)
       writeFileSync(
         join(diagnostics, 'failed-' + i + '.txt'),
         e instanceof Error ? e.message : '生成失败',

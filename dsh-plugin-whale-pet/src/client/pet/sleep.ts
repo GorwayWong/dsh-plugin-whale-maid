@@ -32,12 +32,12 @@ const raisedFins: Record<
 export function prepareSleep(img: HTMLImageElement) {
   const side = img.naturalHeight
   const poses = Array.from({ length: 4 }, (_, pose) => {
+    const repair = raisedFins[pose]
+    if (!repair) return undefined
     const canvas = document.createElement('canvas')
     canvas.width = canvas.height = side
     const ctx = canvas.getContext('2d')!
     ctx.drawImage(img, pose * side, 0, side, side, 0, 0, side, side)
-    const repair = raisedFins[pose]
-    if (!repair) return canvas
 
     const left = 375,
       top = 378,
@@ -73,6 +73,10 @@ export function prepareSleep(img: HTMLImageElement) {
     ctx.drawImage(patch, left, top)
     return canvas
   })
-  return (ctx: CanvasRenderingContext2D, frame: number) =>
-    ctx.drawImage(poses[frame % poses.length], 0, 0)
+  return (ctx: CanvasRenderingContext2D, frame: number) => {
+    const pose = frame % poses.length
+    const repaired = poses[pose]
+    if (repaired) ctx.drawImage(repaired, 0, 0)
+    else ctx.drawImage(img, pose * side, 0, side, side, 0, 0, side, side)
+  }
 }

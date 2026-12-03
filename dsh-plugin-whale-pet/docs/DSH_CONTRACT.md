@@ -11,7 +11,7 @@
 |Skill|packages/skill/skill/src/index.ts，register、list({cwd})；packages/skill/skill-filesystem/src/index.ts，Filesystem provider；packages/skill/tool-skill/src/index.ts，skill 工具 name 参数|运行时注册随包 SKILL.md 的正文。文件系统 provider 发现项目 .dsh/skills、.agents/skills 和用户目录，扫描返回胜出的 Skill。|
 |悬浮层与设置|packages/client/ui-open-in-app/src/client/index.ts，apply；packages/client/ui-settings-models/src/client/index.ts，apply|ctx.slots.inject 后 register 到 shell.overlay 与 settings.section；设置条目使用 id、order、label，组件由 React 渲染。|
 |包资源|packages/client/modules/src/assets.ts，packageAssetReference、PACKAGE_ASSET_EXPORT_TARGET；packages/client/modules/src/index.ts，PACKAGE_ASSET_PATH|导出 ./assets/* 到 ./lib/assets/*，files 包含 lib/assets；URL 为 plugins/<包名>/assets/<编码后的路径>。构建输出内容版本名。用户目录热更新图片经受保护的插件接口提供。|
-|桌面|apps/desktop/src/{main,preload-app,preload-windows,ipc}.ts；website/docs.ts；docs/user/guide/desktop-uninstall-cleanup.zh.md|上述宿主没有给外部 Client 插件注册任意透明置顶窗的契约。使用独立 Electron 窗口、127.0.0.1 事件流及启动令牌。|
+|桌面|apps/desktop/src/{main,preload-app,preload-windows,ipc}.ts；website/docs.ts；docs/user/guide/desktop-uninstall-cleanup.zh.md|上述宿主没有给外部 Client 插件注册任意透明置顶窗的契约。macOS 使用独立 AppKit 面板与系统 WebKit 播放器，通过 127.0.0.1 事件流和启动令牌连接宿主。|
 |命名|BRAND_GUIDELINES.zh.md、README.zh.md|社区第三方项目，名称使用 DSH。角色素材来自项目提供的设定图，发布前由发布者核实授权。|
 
 
@@ -22,9 +22,13 @@
 - `packages/client/connection/src/rpc.ts` 的 `ConnectionFetchRoute` 明确将精确 Fetch 路由限定给 Owner。伴侣走单独的本机令牌校验。Web 热重载用等待版本变化的请求，后台没有动画帧轮询。
 - DSH 工具参数中 `packages/fs/tool-fs/src/apply-patch.ts` 使用 `input`，`write.ts`、`edit.ts` 使用 `file_path`；`packages/shell/tool-bash/src/index.ts` 的前台结果包含 `exitCode`。Host 仅使用这些字段做分类。
 
+## 生图来源与会话确认
+
+工坊默认通过当前 DSH 对话生成图片。`build_skill_sprite_pack` 导入会话工作目录内的 PNG 或已有 base64。备用服务使用独立的 `request_skill_sprite_api` 工具，调用 `ctx.userQuestions.ask({ agent, signal, questions })`。请求采用 DSH 的单问题 `approval` 类型，指定本次接收方、模型、素材及费用。宿主只接受本次问题的明确肯定选项。跳过、取消、客户端缺少答题能力或确认期间配置改变时均不发单。设置页的手动入口独立展示同样的发送范围。
+
 ## 工作提醒气泡
 
-审批使用会话事件 `approval/asked` 与 `approval/decided` 配对，选择或补充输入使用 `ask_user_question` 的工具执行和结果事件。只有 `turn/end` 的 `completed` 显示完成，`error` 和 `blocked` 提示本轮遇到问题。普通工具、动作预览、拖动、点击和待机保持安静。工作提醒持续显示。审批和问题在处理完或回合结束时收起；完成或出错提醒由用户点 × 关闭。Host 在运行期间保留未读结果，同类提醒按到达顺序显示，待处理事项优先。网页与本机伴侣共享关闭状态。
+审批使用会话事件 `approval/asked` 与 `approval/decided` 配对，选择或补充输入使用 `ask_user_question` 的工具执行和结果事件。工具错误显示「工具执行出错」。回合结束的 `completed`、`blocked` 和 `error` 分别提示工作完成、受阻和本轮执行遇到问题。普通工具成功、动作预览和互动保持安静。Host 只保留最新结果，用户可点 × 关闭。待审批和待回复事项优先，处理完或回合结束后收起。网页与本机伴侣共享关闭状态。
 
 DSH 的 `assistant/message` 包含模型输出。同一回合也可能包含中间回复和工具调用。当前桌宠订阅整个 Host 的状态，向客户端发送提醒标识与类别，完整结果在原会话中查看。如果要展示回复摘录，应先将桌宠绑定到接收者选定的会话，再读取已完成回合的最终文本。
 

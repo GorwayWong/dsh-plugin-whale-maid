@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Pet } from './pet/Pet'
+import { Pet, prefs, setPrefs } from './pet/Pet'
 import { Settings, type Call } from './Settings'
 import type { Pack, WorkNotice } from '../core/model'
 const call: Call = async (path, data, signal) => {
@@ -16,11 +16,21 @@ const call: Call = async (path, data, signal) => {
       signal,
     },
   )
-  if (!response.ok) throw Error('Host ' + response.status)
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({}))
+    throw Error(detail.error || 'Host ' + response.status)
+  }
   return response.json()
 }
+const wake = () => { void call('action', { op: 'wake' }).catch(console.warn) }
 function Overlay() {
   const [packs, setPacks] = useState<Pack[]>([]),
+    [external, setExternal] = useState(false),
+    [windowsMode, setWindowsMode] = useState<'window' | 'fullscreen' | null>(null),
+    [focused, setFocused] = useState(() => document.hasFocus()),
+    [hostFullscreen, setHostFullscreen] = useState(
+      () => document.documentElement.dataset.fullscreen === 'true',
+    ),
     [action, setAction] = useState('idle'),
     [notice, setNotice] = useState<WorkNotice | null>(null)
   useEffect(() => {
@@ -28,6 +38,29 @@ function Overlay() {
     let timer: ReturnType<typeof setTimeout>,
       after = -1,
       last = ''
+    const desktop =
+      '__DSH_HOST_PATHS__' in window || /Electron\//.test(navigator.userAgent)
+    const sync = (ev: Event) => {
+      if (!(ev as CustomEvent).detail?.remote)
+        void call(
+          'action',
+          { op: 'preferences', value: prefs() },
+          ctrl.signal,
+        ).catch(console.warn)
+    }
+    const fullscreen = new MutationObserver(() =>
+      setHostFullscreen(document.documentElement.dataset.fullscreen === 'true'),
+    )
+    const focus = () => setFocused(document.hasFocus())
+    if (desktop) {
+      window.addEventListener('focus', focus)
+      window.addEventListener('blur', focus)
+      window.addEventListener('whale-pet-preferences', sync)
+      fullscreen.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-fullscreen'],
+      })
+    }
     async function poll() {
       try {
         const update = await call(
@@ -40,6 +73,17 @@ function Overlay() {
           setPacks(await call('catalog', undefined, ctrl.signal))
           last = update.catalog
         }
+        if (desktop) {
+          setExternal(!!update.desktopReady)
+          setWindowsMode(update.windowsNative ? (update.windowsFullscreen ? 'fullscreen' : 'window') : null)
+          if (update.preferences) setPrefs(update.preferences, true)
+          else if (update.desktopReady)
+            await call(
+              'action',
+              { op: 'preferences', value: prefs() },
+              ctrl.signal,
+            )
+        }
         after = update.revision
         setAction(update.action)
         setNotice(update.notice ?? null)
@@ -50,14 +94,20 @@ function Overlay() {
     }
     void poll()
     return () => {
+      fullscreen.disconnect()
+      window.removeEventListener('focus', focus)
+      window.removeEventListener('blur', focus)
+      window.removeEventListener('whale-pet-preferences', sync)
       ctrl.abort()
       clearTimeout(timer)
     }
   }, [])
+  if (external && !(hostFullscreen && (windowsMode === null || (windowsMode === 'fullscreen' && focused)))) return null
   return React.createElement(Pet, {
     packs,
     action,
     notice,
+    onWake: wake,
     onDismiss: (id: string) => call('action', { op: 'dismiss-notice', id }),
   })
 }

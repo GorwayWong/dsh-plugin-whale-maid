@@ -22,5 +22,10 @@ export function interactionClip(source: string) {
   }
 }
 // Scale the grounded pose to the idle strip's height around their shared foot baseline.
-const click = { frames: [0, 1, 1, 0], hold: false, scale: 1.07, thumbnail: 1 }
-const grip = { frames: [2], hold: true, scale: 1, thumbnail: 2 }
+const click = { first: 0, count: 2, frames: [0, 1, 1, 0], hold: false, scale: 1.07, thumbnail: 1 }
+const grip = { first: 2, count: 1, frames: [0], hold: true, scale: 1, thumbnail: 0 }
+
+// The packaged strip keeps the original resolution and only the poses used in playback.
+export function playbackUrl(source: string) {
+  return interactionClip(source) ? source.replace(/\.png$/, '-poses.png') : source
+}

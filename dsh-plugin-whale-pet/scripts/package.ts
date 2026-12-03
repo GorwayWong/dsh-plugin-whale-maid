@@ -1,10 +1,24 @@
+import { compileWindowsPet } from '../src/host/windows-build'
+import { execFileSync } from 'node:child_process'
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile, writeFile, chmod } from 'node:fs/promises'
 import { builtins } from '../src/core/model'
+import { PNG } from 'pngjs'
+import { interactionClip, playbackUrl } from '../src/client/artwork'
 import originals from '../assets/original/manifest.json'
 await mkdir('lib/assets', { recursive: true })
+await copyFile('assets/skill-forge/painting.png', 'lib/assets/skill-paint.png')
 for (const [id, entry] of Object.entries(originals)) {
-  await copyFile('assets/original/' + id + '.png', 'lib/assets/' + entry.original)
+  const original = 'assets/original/' + id + '.png'
+  await copyFile(original, 'lib/assets/' + entry.original)
+  const clip = interactionClip(entry.original)
+  if (clip) {
+    const sheet = PNG.sync.read(await readFile(original))
+    const side = sheet.height
+    const poses = new PNG({ width: side * clip.count, height: side })
+    PNG.bitblt(sheet, poses, side * clip.first, 0, poses.width, side, 0, 0)
+    await writeFile('lib/assets/' + playbackUrl(entry.original), PNG.sync.write(poses))
+  }
 }
 for (const a of builtins) {
   const dir = 'assets/builtin/' + a.id
@@ -23,6 +37,14 @@ await build({
   define: { 'process.env.NODE_ENV': '"production"' },
 })
 await chmod('lib/forge.mjs', 0o755)
+if (process.platform === 'darwin') {
+  execFileSync('xcrun', ['clang', '-fobjc-arc', '-O2', '-arch', 'arm64', '-arch', 'x86_64',
+    '-mmacosx-version-min=12.0', '-framework', 'Cocoa', '-framework', 'WebKit',
+    '-framework', 'CoreGraphics', 'companion/mac.m', '-o', 'lib/whale-pet-mac'], { stdio: 'inherit' })
+}
+
+if (process.platform === 'win32')
+  await compileWindowsPet('companion/WindowsPet.cs', 'lib/whale-pet-win.exe')
 
 const catalog = await Promise.all(
   builtins.map(async (a) => {

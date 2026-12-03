@@ -18,12 +18,14 @@
     "lib",
     "lib/assets",
     "assets",
-    "skills",
+    "skills/whale-pet-skill-forge",
     "companion",
     "locale",
     "cordis.patch.yml",
     "README.md",
     "docs/gallery.png",
+    "docs/skill-paint.gif",
+    "examples/skill-animation/code-review.png",
     "docs/DSH_CONTRACT.md"
   ],
   "dsh": {
@@ -47,22 +49,23 @@
     "lint": "oxlint src scripts tests companion"
   },
   "dependencies": {
-    "pngjs": "7.0.0",
-    "chokidar": "4.0.3"
+    "chokidar": "4.0.3",
+    "jpeg-js": "0.4.4",
+    "pngjs": "7.0.0"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pngjs": "^6.0.5",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "esbuild": "^0.25.0",
+    "jsdom": "^26.1.0",
+    "oxlint": "^1.30.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "typescript": "~5.9.3",
-    "tsx": "^4.20.0",
     "tsdown": "^0.16.0",
-    "vitest": "^3.2.4",
-    "oxlint": "^1.30.0",
-    "jsdom": "^26.1.0",
-    "esbuild": "^0.25.0"
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.3",
+    "vitest": "^3.2.4"
   }
 }

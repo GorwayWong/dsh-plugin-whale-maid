@@ -37,4 +37,7 @@ Character details and proportions for this project: {{character}}
 
 ## 生成和导入
 
-优先用环境可用的透明精灵图生成能力，可参考 generating-dot-assets。用 list_animation_skills 返回的 references 获取实际输入图。先写出可独立复制的完整生图提示词与每拍分镜。生成后使用工坊设置页导入本地透明 PNG，或调用 build_skill_sprite_pack，传 skill_name、spec（JSON 字符串）和 png_base64。spec 使用目标行的 id、view（front 或 side，表示参考朝向）、frames、fps、loops、story、bubble。真实画面姿势可自由变化。仅在已配置并选择 Images Edit 时省略 png_base64；只有明确要求离线占位预览时才传 placeholder=true。没有生成服务时仍交付完整提示词、分镜与导入规格。验收通过后预览，再通过真实 Skill 调用复核。
+1. 调用 `list_animation_skills` 获取当前会话可见的目标 Skill、已有动作和参考图。按模板准备动作提示词与分镜。默认使用当前 DSH 对话中实际可用的生图模型或图像工具，依次附上角色朝向图和像素母版。识图能力本身不能证明模型能生成图片。
+2. 得到图片后，调用 `build_skill_sprite_pack`。传入目标 `skill_name` 和 JSON 字符串 `spec`（目标行的 id、view、frames、fps、loops、story、bubble）。优先传 `png_path`，指向当前会话工作目录中的生成文件；也支持 `png_base64` 或用户在设置页手动导入。导入失败先检查已有图片的格式和尺寸。
+3. 当前对话缺少生图能力，或本次未能产出可用图片时，说明具体原因。若 API 已配置，调用 `request_skill_sprite_api`，传入同一目标和分镜，由宿主在当前会话询问一次。确认卡会显示接收方、模型、发送的素材和可能的费用。等待宿主返回结果，只有本次确认会发起请求。若 API 尚未配置，先问用户是否愿意配置备用服务；同意后引导到「设置 → 鲸鱼娘桌宠 → 生图 API」。只在设置页填写密钥。
+4. 用户拒绝、跳过或取消时，交付已有分镜和导入规格，本轮到此结束。客户端无法显示确认时，可指引用户在动作工坊手动确认。已有专属动作可继续使用；仅在用户明确要求离线占位预览时传 `placeholder=true`。验收通过后预览，再通过真实 Skill 调用复核。

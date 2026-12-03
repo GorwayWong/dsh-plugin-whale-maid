@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { ActionPreview } from './pet/Pet'
-import type { Pack } from '../core/model'
-import { artworkUrl, interactionClip } from './artwork'
+import { frameDurationMs, type Pack } from '../core/model'
+import { artworkUrl, interactionClip, playbackUrl } from './artwork'
 const packs: Pack[] = JSON.parse(
   document.getElementById('catalog')!.textContent!,
 )
@@ -30,7 +30,7 @@ function Gallery() {
           <h2>{pack.bubble}</h2>
           <code>{pack.id}</code>
           <p>
-            {pack.frames} 帧 · {pack.fps} FPS ·{' '}
+            {pack.frames} 帧 · {frameDurationMs(pack.fps)} 毫秒/帧 ·{' '}
             {pack.loops ? pack.loops + ' 次' : '循环'}
           </p>
           <div>
@@ -49,7 +49,7 @@ function Gallery() {
       <nav aria-label="场景动作">
         {packs.map((p, i) => {
           const source = artworkUrl(p.id, p.url)
-          const thumbnail = interactionClip(source)?.thumbnail ?? 0
+          const clip = interactionClip(source)
           return (
             <button
               key={p.id}
@@ -61,10 +61,10 @@ function Gallery() {
             >
               <span
                 style={{
-                  backgroundImage: 'url(' + source + ')',
-                  backgroundPositionX: -thumbnail * 64 + 'px',
+                  backgroundImage: 'url(' + playbackUrl(source) + ')',
+                  backgroundPositionX: -(clip?.thumbnail ?? 0) * 64 + 'px',
                   imageRendering: source === p.url ? 'pixelated' : 'auto',
-                  backgroundSize: p.frames * 64 + 'px 64px',
+                  backgroundSize: (clip?.count ?? p.frames) * 64 + 'px 64px',
                 }}
               />
               {p.bubble}

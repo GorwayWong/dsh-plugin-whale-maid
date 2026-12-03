@@ -7,7 +7,7 @@ import { builtins } from '../src/core/model'
 import originals from '../assets/original/manifest.json'
 import { prepareWebSearch } from '../src/client/pet/search-web'
 import { isSleepArtwork, prepareSleep } from '../src/client/pet/sleep'
-it('播放器按动作 FPS 更新，隐藏页面暂停，单次动作结束停止', async () => {
+it('播放器将 8 FPS 分镜的每帧延长到 150ms，隐藏页面暂停，单次动作结束停止', async () => {
   vi.useFakeTimers()
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const draw = vi.fn(),
@@ -37,7 +37,7 @@ it('播放器按动作 FPS 更新，隐藏页面暂停，单次动作结束停�
     await act(() => root.render(<Player pack={pack} scale={2} />))
     expect(context.imageSmoothingEnabled).toBe(false)
     expect(draw).toHaveBeenCalledTimes(1)
-    await vi.advanceTimersByTimeAsync(124)
+    await vi.advanceTimersByTimeAsync(149)
     expect(draw).toHaveBeenCalledTimes(1)
     await vi.advanceTimersByTimeAsync(1)
     expect(draw).toHaveBeenCalledTimes(2)
@@ -94,7 +94,7 @@ it('原画按完整源帧绘制，同时沿用 192px 的默认显示尺寸', asy
 
 it.each([
   ['interact_pet', [0, 1, 1, 0], 1],
-  ['interact_drag', [2], 0],
+  ['interact_drag', [0], 0],
 ] as const)('%s 的原画使用连续姿势', async (id, frames, completions) => {
   vi.useFakeTimers()
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -103,7 +103,7 @@ it.each([
     () => ({ drawImage: draw, clearRect: vi.fn() }) as unknown as CanvasRenderingContext2D,
   )
   class ImageStrip {
-    naturalWidth = 400
+    naturalWidth = id === 'interact_drag' ? 100 : 200
     naturalHeight = 100
     onload?: () => void
     set src(_: string) { this.onload?.() }
@@ -155,11 +155,36 @@ it('四个睡姿各自修整尾尖，再按原顺序循环', () => {
     const img = new Image()
     Object.defineProperty(img, 'naturalHeight', { value: 608 })
     const draw = prepareSleep(img)
-    expect(layer.drawImage.mock.calls.filter(c => c[3] === 608).map(c => c[1])).toEqual([0,608,1216,1824])
+    expect(layer.drawImage.mock.calls.filter(c => c[3] === 608).map(c => c[1])).toEqual([0,1824])
     const ctx = { drawImage: vi.fn() }
     for (let i=0; i<5; i++) draw(ctx as unknown as CanvasRenderingContext2D,i)
     const poses = ctx.drawImage.mock.calls.map(c=>c[0])
-    expect(new Set(poses).size).toBe(4)
+    expect(ctx.drawImage.mock.calls.filter(c => c[0] === img).map(c => c[1])).toEqual([608,1216])
+    expect(new Set(poses).size).toBe(3)
     expect(poses[4]).toBe(poses[0])
   } finally { vi.restoreAllMocks(); vi.unstubAllGlobals() }
+})
+
+it('循环动作只为每个不同姿势读取一次点击区域', async () => {
+  vi.useFakeTimers()
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  const getImageData = vi.fn(() => ({ data:new Uint8Array(64*64*4) }))
+  const drawImage = vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () => ({ drawImage, clearRect() {}, getImageData }) as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('Image', class {
+    onload?: () => void
+    set src(_:string) { this.onload?.() }
+  })
+  const root = createRoot(document.createElement('div'))
+  try {
+    const pack = { ...builtins[0], url:'idle.png', origin:'codex' as const }
+    await act(() => root.render(<Player pack={pack} scale={3} hit />))
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(getImageData).toHaveBeenCalledTimes(pack.frames)
+    expect(drawImage.mock.calls.length).toBeGreaterThan(40)
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
+  }
 })

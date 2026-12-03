@@ -1,5 +1,20 @@
 import actions from '../../assets/actions.json'
-export type NoticeKind = 'approval' | 'question' | 'completed' | 'failed'
+// Give every authored pose 20% more screen time across all players.
+export function frameDurationMs(fps: number) {
+  return Math.round(1200 / fps)
+}
+
+export type Preferences = { scale: 2 | 3 | 4; bubbles: boolean; sound: boolean }
+export function isPreferences(value: unknown): value is Preferences {
+  const p = value as Partial<Preferences> | null
+  return (
+    !!p &&
+    (p.scale === 2 || p.scale === 3 || p.scale === 4) &&
+    typeof p.bubbles === 'boolean' &&
+    typeof p.sound === 'boolean'
+  )
+}
+export type NoticeKind = 'approval' | 'question' | 'completed' | 'failed' | 'blocked' | 'tool-error'
 export interface WorkNotice {
   id: string
   kind: NoticeKind
@@ -13,6 +28,11 @@ export interface ActionSpec {
   story: string
   bubble: string
 }
+export const workshopSkill = 'whale-pet-skill-forge'
+export const painting = {
+  id: 'skill_paint', frames: 4, fps: 5, loops: 0, bubble: '绘制动作',
+  origin: 'codex' as const, url: 'plugins/dsh-plugin-whale-pet/assets/skill-paint.png',
+}
 export interface Binding {
   pluginId: string
   tools: string[]
@@ -20,11 +40,12 @@ export interface Binding {
 }
 export interface Pack extends ActionSpec {
   url: string
+  original?: boolean
   origin: 'placeholder' | 'codex' | 'api'
 }
 export type RenderPack = Pick<
   Pack,
-  'id' | 'frames' | 'fps' | 'loops' | 'url' | 'bubble' | 'origin'
+  'id' | 'frames' | 'fps' | 'loops' | 'url' | 'bubble' | 'origin' | 'original'
 >
 export const builtins: ActionSpec[] = actions
 export const safeId = (v: unknown): v is string =>

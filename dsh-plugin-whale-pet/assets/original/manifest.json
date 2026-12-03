@@ -2,7 +2,7 @@
   "idle": {
     "sourceSha256": "a9591e45f9c3336f83f94c79a9f1f98407ffe969da7f636e58cd6adb64b03f68",
     "pixel": "idle-cd60317f5095.png",
-    "original": "idle-original-7f10e44509a5.png"
+    "original": "idle-original-ce63d13feddd.png"
   },
   "sleep": {
     "sourceSha256": "d237e5867a75f9853a630ff29a88b07dbe3af4ba64990d26ae330bcb101eea74",
@@ -12,22 +12,22 @@
   "thinking": {
     "sourceSha256": "5239fcd078b046de0800b444732a33a186c6eec9e0c8041d19d42e24311abe5d",
     "pixel": "thinking-b1e117e8f511.png",
-    "original": "thinking-original-4063c588abd0.png"
+    "original": "thinking-original-4a804fb31d3a.png"
   },
   "search_files": {
     "sourceSha256": "090e4a4853b3df0fc16d3d5159df3f4746a9f380f18faf247e0b208b5ef2cec1",
     "pixel": "search_files-f1b56a9926d2.png",
-    "original": "search_files-original-ffbc54f859c0.png"
+    "original": "search_files-original-4a5a7bbe5e62.png"
   },
   "search_web": {
     "sourceSha256": "c44054b38c17c09badfd84433c42c39095c8528f9ee50dfde6d141a6ce2c2198",
     "pixel": "search_web-561097474e90.png",
-    "original": "search_web-original-840f611a6668.png"
+    "original": "search_web-original-04f4b85da27a.png"
   },
   "write_code": {
     "sourceSha256": "6442497f6835a083b0850a2438a6ee648692f9ab03cd288563e2428ef49dc834",
     "pixel": "write_code-4a5527ff7a05.png",
-    "original": "write_code-original-510ff316f709.png"
+    "original": "write_code-original-248889fa6e87.png"
   },
   "write_docs": {
     "sourceSha256": "8758184a18120ea913b1a6e68ec83c940e642d84c9d21181d763f5518e63356a",
@@ -37,7 +37,7 @@
   "run_command": {
     "sourceSha256": "6b13be32496769272aa98e5cfa8fa749f1f8da01da69e6f3101a2b69cdd4be4c",
     "pixel": "run_command-a0aa2657e28d.png",
-    "original": "run_command-original-10e77c9a79ed.png"
+    "original": "run_command-original-ece168081314.png"
   },
   "git_ops": {
     "sourceSha256": "2557442f7c555ad2d5b79d5c43f3d9b331692b374a0458c55278489d83fbaa36",
