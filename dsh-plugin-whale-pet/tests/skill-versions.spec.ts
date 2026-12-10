@@ -87,7 +87,7 @@ it('共享旧包可以单独替换和恢复目标 Skill，其余绑定继续使�
 
 it('仓库默认的选择跨重启生效，切换与丢弃候选均保留用户当前版和单份历史', async () => {
   const root = await mkdtemp(join(tmpdir(),'skill-defaults-'))
-  const name = 'frontend-design', id = skillPackId(name), dir = join(root,id)
+  const name = 'code-review', id = skillPackId(name), dir = join(root,id)
   const versions = () => skillVersions(root,id)
   const decide = async (op:string,token:string) =>
     decideVersion(root,id,op,token,(await versions()).revision)
@@ -107,7 +107,7 @@ it('仓库默认的选择跨重启生效，切换与丢弃候选均保留用户�
     const manager = new PackManager(root)
     await manager.reload()
     const entry = manager.entries.get(id)!
-    const expected = await readFile(join(assets,'skill-defaults/frontend-design.png'))
+    const expected = await readFile(join(assets,'../examples/skill-animation/code-review.png'))
     expect(entry.bytes.equals(expected)).toBe(true)
     expect(entry.binding.skills).toEqual([name])
     expect(new URL(entry.pack.url,'https://localhost').searchParams.get('v')).toBe(entry.hash)

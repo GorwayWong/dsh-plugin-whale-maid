@@ -19,12 +19,26 @@
 
 - 本机 DSH CLI 为 `0.2.2-rc.1`。从随应用的 `dsh-tools/lib/index.js` 核对了 `schemas(scope)`。适配器优先使用勘测提交的 `getAll(scope)`，在这个旧版本使用 `schemas(scope)`。文件入口解析优先来自 `packages/boot/app-boot/src/profile-context.ts` 的 `ProfileContext.dir`，再尝试 Loader 行的基地址。
 - 可选服务通过 `vendor/cordis/src/reflect.ts` 的 `get(name)` 取用。隔离预设通过 `packages/preset/agent-preset-registry/src/index.ts` 的 `serviceFor(agent, name)` 取得实际 Skill 服务，Agent 创建时注册工坊。用户主动调用 Skill 的来源在 `packages/skill/tool-skill/src/index.ts` 创建的 `skill-invocation`，从 `user/message` 的 `event.data.source` 读取。
-- `packages/client/connection/src/rpc.ts` 的 `ConnectionFetchRoute` 明确将精确 Fetch 路由限定给 Owner。伴侣走单独的本机令牌校验。Web 热重载用等待版本变化的请求，后台没有动画帧轮询。
+- `packages/client/connection/src/rpc.ts` 的 `ConnectionFetchRoute` 明确将精确 Fetch 路由限定给 Owner。桌面伙伴走单独的本机令牌校验。Web 热重载用等待版本变化的请求，后台没有动画帧轮询。
 - DSH 工具参数中 `packages/fs/tool-fs/src/apply-patch.ts` 使用 `input`，`write.ts`、`edit.ts` 使用 `file_path`；`packages/shell/tool-bash/src/index.ts` 的前台结果包含 `exitCode`。Host 仅使用这些字段做分类。
 
 ## 生图来源与会话确认
 
 工坊默认通过当前 DSH 对话生成图片。`build_skill_sprite_pack` 导入会话工作目录内的 PNG 或已有 base64。备用服务使用独立的 `request_skill_sprite_api` 工具，调用 `ctx.userQuestions.ask({ agent, signal, questions })`。请求采用 DSH 的单问题 `approval` 类型，指定本次接收方、模型、素材及费用。宿主只接受本次问题的明确肯定选项。跳过、取消、客户端缺少答题能力或确认期间配置改变时均不发单。设置页的手动入口独立展示同样的发送范围。
+
+会话可为单次请求传入 `provider`，确认和执行都读取同一厂商配置。`user_prompt` 保留本次创作原文，`generation_prompt` 用于记录会话工具实际收到的提示词；API 路径由适配器记录实际发送的文本。导入与生成返回候选编号。设置页通过 `versions` 读取比较对象，使用 `apply`、`discard` 或 `restore` 提交选择；替换和恢复核对用户预览时的当前版本。使用当前版和上一版的清单恢复播放规格及提示词。
+
+## 生图配置的保护边界
+
+|业务入口|宿主源码依据|插件行为与差异|
+|---|---|---|
+|设置读写与模型查询|`packages/client/connection/src/rpc-host.ts` 的精确路由分发|客户端使用宿主 transport；宿主在分发到插件前检查 Owner。本机安装包的分发代码也有这项检查。含配置预览的 GET 响应设置 `Cache-Control: no-store`。|
+|持久保存与移除|`packages/credentials/credentials-local/src/index.ts` 的 `modifyRecord`|四家服务的配置保存在插件自有 grant 记录。保存、移除均在宿主的记录更新回调内合并，沿用文件锁、原子替换和 POSIX 权限保护。移除仅删除选中服务商的保存项，启动环境独立生效。默认本地提供方依靠操作系统权限，同一用户身份的程序可读取文件。|
+|凭据刷新和显示|同一文件的 `readRecord`、`maskCredential`|在查询、确认前后读取宿主当前记录。宿主完成外部变更重载后，下一次业务操作会使用新配置。设置页按用户选定格式显示首尾各四个字符，同时至少隐藏八个 Unicode 码点。短密钥全部遮盖，环境变量仅显示来源。|
+|可用模型|`packages/client/ui-settings-models/src/client/ModelListEditor.tsx` 与 `packages/llm/llm-pi-ai/src/discovery.ts`|沿用草稿查询、候选去重、主动选择及保存的交互。宿主聊天模型可以由内置目录回答，插件查询生图服务商目录；列表本身无法证明某个模型支持参考图。插件限制响应大小、超时和重定向。|
+|付费生成与取消|`packages/interaction/user-questions/src/index.ts` 的 approval intent 校验|会话工具逐次请求确认，设置页由 Owner 手动确认。确认期间服务、模型或密钥变化会取消提交。运行时生成只发送一次生成请求；已生成图片的下载允许有限重试。维护者独立使用的 CLI 像素母版质检有自己的重试策略。|
+|技能与提醒|`packages/skill/tool-skill/src/index.ts` 和 `packages/interaction/user-approval/src/types.ts`|技能列表携带会话工作目录和 Agent scope；审批按会话与请求 ID 配对。桌面伙伴提醒是整个 Host 的状态摘要，同宿主的独立桌面伙伴可看到活动类别。|
+|原生伙伴|`apps/desktop/src`，以及插件的 `src/host/companion.ts`|独立进程使用回环监听、随机令牌、资源白名单和仅属主可读的启动文件。这个通道由插件维护，不承接生图配置或密钥。Windows 文件访问由本地账户和 ACL 决定。|
 
 ## 工作提醒气泡
 
@@ -45,8 +59,8 @@ DSH 的 `assistant/message` 包含模型输出。同一回合也可能包含中�
 | Gate 0 | 固定提交源码与本机已安装 CLI 对照；隔离 profile 执行 `dsh plugin --profile web add "link:$PWD"`、`dsh web --dump-config` | 成功解析插件行，Web 真机版本为 0.2.2-rc.1。 |
 | Gate 1 | `pnpm forge slice`、`pnpm forge placeholder`、`pnpm test`；原图 SHA-256 与用户附件逐字节核对 | 三个朝向有效。程序化与 Codex 两套动作各 13 张、54 帧，均通过同一组尺寸、调色板、占比、色阶和重心检查。 |
 | Gate 2 | `pnpm test` 中的时间、路由、白名单、损坏更新与本机令牌用例 | 通过。匿名会话区分并发调用，失败包保留上次有效内容，缺失令牌收到 HTTP 403。 |
-| Gate 3 | `pnpm run typecheck`、`pnpm run lint`、`pnpm build`；真实 Web 设置页与 Electron 38 伴侣 | 通过。双端 tsdown 包可加载，画布有非透明像素；Electron 窗口置顶，并接收“写代码”预览。独立离线图鉴显示 13 个可选动作。 |
+| Gate 3 | `pnpm run typecheck`、`pnpm run lint`、`pnpm build`；真实 Web 设置页与 Electron 38 桌面伙伴 | 通过。双端 tsdown 包可加载，画布有非透明像素；Electron 窗口置顶，并接收“写代码”预览。独立离线图鉴显示 13 个可选动作。 |
 | Gate 4 | 在独立 DSH Web profile 安装临时 code-review，调用真实 scan 和 build Host 工具；随后用工具执行管线调用 review_diff | 识别 review_diff、audit_pr。分镜编译后自动预览，回到待机后实际调用再次命中专属动作，结束后回退。新建 Agent 对应的 Skill registry 能读出工坊正文。 |
-| Gate 5 | 全量 Vitest、类型检查、Oxlint、双端构建、`npm pack --dry-run` 与仓库文本检查 | 4 个测试文件、17 个用例全部通过。打包清单含宿主、浏览器端、13 张带内容版本的静态精灵图、伴侣和工坊 Skill。 |
+| Gate 5 | 全量 Vitest、类型检查、Oxlint、双端构建、`npm pack --dry-run` 与仓库文本检查 | 4 个测试文件、17 个用例全部通过。打包清单含宿主、浏览器端、13 张带内容版本的静态精灵图、桌面伙伴和工坊 Skill。 |
 
-正式素材由 Codex 内置生图完成。兼容 API 代码使用模拟服务核对两张输入 PNG、请求参数和解码；本次没有发送付费 Images Edit 请求。网页与独立伴侣在 macOS 实测。上表的外部 DSH 实测使用隔离 profile，没有修改用户日常使用的插件配置。
+正式素材由 Codex 内置生图完成。兼容 API 代码使用模拟服务核对两张输入 PNG、请求参数和解码；本次没有发送付费 Images Edit 请求。网页与独立桌面伙伴在 macOS 实测。上表的外部 DSH 实测使用隔离 profile，没有修改用户日常使用的插件配置。

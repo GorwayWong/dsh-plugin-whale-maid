@@ -2,7 +2,7 @@
   "name": "dsh-plugin-whale-pet",
   "version": "0.1.0",
   "type": "module",
-  "description": "鲸鱼娘像素桌宠与动效工坊",
+  "description": "鲸鱼娘像素桌面伙伴与动效工坊",
   "exports": {
     ".": "./lib/host.mjs",
     "./client": "./lib/client.js",

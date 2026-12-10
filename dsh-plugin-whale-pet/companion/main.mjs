@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, Menu, ipcMain, screen } from 'electron'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -10,9 +10,13 @@ let win, latest, postAction, rendererReady = false, shown = false
 function present() {
   if (!rendererReady || !latest || win.isDestroyed()) return
   win.webContents.send('whale:frame', latest)
+  if (latest.petClosed) {
+    win.hide()
+    return
+  }
+  if (!win.isVisible()) win.showInactive()
   if (!shown) {
     shown = true
-    win.showInactive()
     process.send?.('ready')
   }
 }
@@ -43,12 +47,14 @@ async function connect() {
         redirect: 'error',
       })
       if (!response.ok) continue
-      postAction = async (path) => {
+      postAction = async (path, data) => {
         const result = await fetch('http://127.0.0.1:' + port + path, {
-          method: 'POST', headers: { Authorization: 'Bearer ' + token },
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: data && JSON.stringify(data),
           signal: stop.signal, redirect: 'error',
         })
-        if (!result.ok) throw Error('桌宠请求失败')
+        if (!result.ok) throw Error('桌面伙伴请求失败')
       }
       let pending = ''
       for await (const bytes of response.body) {
@@ -79,7 +85,7 @@ async function connect() {
       if (stop.signal.aborted) return
     }
   }
-  throw Error('没有可连接的 Host。请先启用桌面伴侣事件流。')
+  throw Error('没有可连接的 Host。请先启用桌面伙伴事件流。')
 }
 app
   .whenReady()
@@ -130,10 +136,30 @@ app
       present()
     })
     ipcMain.on('whale:preferences', (e, p) => {
-      if (e.sender === win.webContents) process.send?.(p)
+      if (e.sender === win.webContents) postAction?.('/preferences', p).catch(console.warn)
     })
     ipcMain.on('whale:wake', (e) => {
       if (e.sender === win.webContents) postAction?.('/wake').catch(console.warn)
+    })
+    ipcMain.handle('whale:menu', (e, prefs) => {
+      if (e.sender !== win.webContents) return null
+      return new Promise(resolve => {
+        const menu = Menu.buildFromTemplate([
+          { label:'调整大小', submenu:['小 · 2×', '标准 · 3×', '大 · 4×'].map((label, index) => {
+            const scale = index + 2
+            return { label, type:'radio', checked:prefs.scale === scale, click:() => resolve(`scale-${scale}`) }
+          }) },
+          { label:'工作提醒气泡', type:'checkbox', checked:!!prefs.bubbles, click:() => resolve('bubbles') },
+          { label:'互动音效', type:'checkbox', checked:!!prefs.sound, click:() => resolve('sound') },
+          { type:'separator' },
+          { label:'关闭桌面伙伴', click:() => resolve('close') },
+        ])
+        menu.popup({window:win, callback:() => setImmediate(() => resolve(null))})
+      })
+    })
+    ipcMain.handle('whale:close-pet', (e) => {
+      if (e.sender !== win.webContents || !postAction) throw Error('无法关闭桌面伙伴')
+      return postAction('/close-pet')
     })
     ipcMain.handle('whale:dismiss', (e, id) => {
       if (e.sender !== win.webContents || typeof id !== 'string' || !postAction)

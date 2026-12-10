@@ -117,6 +117,12 @@ it('本机流仅接受启动令牌，事件中没有令牌或宿主目录', asyn
     expect((await fetch(native + 'index.html')).status).toBe(200)
     expect((await fetch(native + 'package.json')).status).toBe(404)
     expect((await fetch(native.replace(token, 'wrong') + 'index.html')).status).toBe(403)
+    expect((await fetch(native + 'close-pet', {method:'POST'})).status).toBe(204)
+    expect(engine.snapshot().petClosed).toBe(true)
+    engine.wake()
+    expect(engine.snapshot().petClosed).toBe(true)
+    engine.setPetClosed(false)
+    expect(engine.snapshot().petClosed).toBe(false)
     const preferences = { scale: 2, bubbles: true, sound: false }
     expect((await fetch(native + 'preferences', {
       method: 'POST', body: JSON.stringify(preferences),

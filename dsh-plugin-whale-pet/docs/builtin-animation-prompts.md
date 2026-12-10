@@ -6,7 +6,7 @@
 
 输入为 ref_front.png，启用透明背景。
 
-用附件正面设定图做一张单独的鲸鱼女仆桌宠像素母版。One centered whole-body standing chibi JRPG inventory sprite, authentic hand-placed chunky 16-bit pixel clusters on a logical 64x64 grid, cape-like ocean-blue curls with bright ice-blue tips, white maid headband, left-curved ahoge, horizontal whale-fin ears with sky blue bows, starry blue eyes rosy cheeks, navy gold-trim dress, cream apron with tiny blue whale, Mary Janes, distinct forked whale tail curling to the RIGHT. Two heads tall. Navy outlines, stable compact symmetric silhouette, flat palette, no blur, no shadow, no text, no extra object, transparent negative space. Match source exactly. Leave padding all sides.
+用附件正面设定图做一张单独的鲸鱼女仆桌面伙伴像素母版。One centered whole-body standing chibi JRPG inventory sprite, authentic hand-placed chunky 16-bit pixel clusters on a logical 64x64 grid, cape-like ocean-blue curls with bright ice-blue tips, white maid headband, left-curved ahoge, horizontal whale-fin ears with sky blue bows, starry blue eyes rosy cheeks, navy gold-trim dress, cream apron with tiny blue whale, Mary Janes, distinct forked whale tail curling to the RIGHT. Two heads tall. Navy outlines, stable compact symmetric silhouette, flat palette, no blur, no shadow, no text, no extra object, transparent negative space. Match source exactly. Leave padding all sides.
 
 ## 动作条共用提示词原文
 

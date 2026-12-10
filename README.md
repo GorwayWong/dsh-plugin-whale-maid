@@ -1,8 +1,8 @@
-# Whale Maid · 鲸鱼女仆
+# Whale Desktop Pal · 鲸鱼娘桌面伙伴角色卡
 
-DeepSeek Harness（DSH）的鲸鱼女仆插件。当前版本提供一张角色卡。在 DSH 的「插件 → 已安装插件」中打开「鲸鱼女仆」，即可查看角色三视图和服饰细节。
+DeepSeek Harness（DSH）的桌面伙伴角色卡插件。当前版本提供一张角色卡。在 DSH 的「插件 → 已安装插件」中打开「鲸鱼娘桌面伙伴角色卡」，即可查看角色三视图和服饰细节。
 
-![鲸鱼女仆角色设定图](docs/whale-maid.png)
+![桌面伙伴角色设定图](docs/whale-maid.png)
 
 ## 本地安装
 

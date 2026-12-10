@@ -23,8 +23,12 @@ const call: Call = async (path, data, signal) => {
   return response.json()
 }
 const wake = () => { void call('action', { op: 'wake' }).catch(console.warn) }
+function isDesktopClient() {
+  return '__DSH_HOST_PATHS__' in window || /Electron\//.test(navigator.userAgent)
+}
 function Overlay() {
   const [packs, setPacks] = useState<Pack[]>([]),
+    [closed, setClosed] = useState(false),
     [external, setExternal] = useState(false),
     [windowsMode, setWindowsMode] = useState<'window' | 'fullscreen' | null>(null),
     [focused, setFocused] = useState(() => document.hasFocus()),
@@ -38,10 +42,10 @@ function Overlay() {
     let timer: ReturnType<typeof setTimeout>,
       after = -1,
       last = ''
-    const desktop =
-      '__DSH_HOST_PATHS__' in window || /Electron\//.test(navigator.userAgent)
+    const desktop = isDesktopClient()
+    let syncPreferences = desktop
     const sync = (ev: Event) => {
-      if (!(ev as CustomEvent).detail?.remote)
+      if (syncPreferences && !(ev as CustomEvent).detail?.remote)
         void call(
           'action',
           { op: 'preferences', value: prefs() },
@@ -52,10 +56,10 @@ function Overlay() {
       setHostFullscreen(document.documentElement.dataset.fullscreen === 'true'),
     )
     const focus = () => setFocused(document.hasFocus())
+    window.addEventListener('whale-pet-preferences', sync)
     if (desktop) {
       window.addEventListener('focus', focus)
       window.addEventListener('blur', focus)
-      window.addEventListener('whale-pet-preferences', sync)
       fullscreen.observe(document.documentElement, {
         attributes: true,
         attributeFilter: ['data-fullscreen'],
@@ -73,11 +77,15 @@ function Overlay() {
           setPacks(await call('catalog', undefined, ctrl.signal))
           last = update.catalog
         }
+        setClosed(!!update.petClosed)
         if (desktop) {
           setExternal(!!update.desktopReady)
           setWindowsMode(update.windowsNative ? (update.windowsFullscreen ? 'fullscreen' : 'window') : null)
+        }
+        syncPreferences = desktop || !!update.desktopReady || !!update.companionConnected
+        if (syncPreferences) {
           if (update.preferences) setPrefs(update.preferences, true)
-          else if (update.desktopReady)
+          else if (update.desktopReady || update.companionConnected)
             await call(
               'action',
               { op: 'preferences', value: prefs() },
@@ -102,12 +110,14 @@ function Overlay() {
       clearTimeout(timer)
     }
   }, [])
+  if (closed) return null
   if (external && !(hostFullscreen && (windowsMode === null || (windowsMode === 'fullscreen' && focused)))) return null
   return React.createElement(Pet, {
     packs,
     action,
     notice,
     onWake: wake,
+    onClose: () => call('action', {op:'close-pet'}),
     onDismiss: (id: string) => call('action', { op: 'dismiss-notice', id }),
   })
 }
@@ -129,9 +139,9 @@ export function apply(ctx: { slots: Slots }) {
         name: 'settings.section',
         id: 'whale-pet',
         order: 65,
-        label: () => '鲸鱼娘桌宠',
+        label: () => '鲸鱼娘桌面伙伴',
       },
-      () => React.createElement(Settings, { call }),
+      () => React.createElement(Settings, { call, macDesktop: isDesktopClient() && /Mac/i.test(navigator.platform) }),
     ),
   )
 }

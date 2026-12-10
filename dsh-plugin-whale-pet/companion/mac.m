@@ -14,9 +14,10 @@ static NSScreen *screenAt(NSPoint point) {
     return NSScreen.screens.firstObject;
 }
 
-static NSPoint clampOrigin(NSPoint point, NSRect area, NSSize size) {
+static NSPoint clampOrigin(NSPoint point, NSScreen *screen, NSSize size, CGFloat bottomInset) {
+    NSRect area = screen.visibleFrame;
     return NSMakePoint(MAX(NSMinX(area), MIN(point.x, NSMaxX(area) - size.width)),
-                       MAX(NSMinY(area), MIN(point.y, NSMaxY(area) - size.height)));
+                       MAX(NSMinY(screen.frame) - bottomInset, MIN(point.y, NSMaxY(area) - size.height)));
 }
 
 // Quartz reports window rectangles in global display coordinates. Read only
@@ -56,6 +57,9 @@ static BOOL displayIsCovered(NSScreen *screen) {
 @property(nonatomic, strong) NSTimer *hover;
 @property(nonatomic) BOOL testingPointer;
 @property(nonatomic) BOOL ready;
+@property(nonatomic) BOOL petClosed;
+@property(nonatomic, copy) NSString *menuChoice;
+@property(nonatomic) CGFloat bottomInset;
 @end
 
 @implementation Companion
@@ -68,12 +72,13 @@ static BOOL displayIsCovered(NSScreen *screen) {
     NSPoint origin = NSMakePoint(NSMaxX(primary.visibleFrame) - size.width, NSMinY(primary.visibleFrame));
     if ([pos[@"x"] isKindOfClass:NSNumber.class] && [pos[@"y"] isKindOfClass:NSNumber.class])
         origin = NSMakePoint([pos[@"x"] doubleValue], NSMaxY(primary.frame) - [pos[@"y"] doubleValue] - size.height);
-    NSScreen *screen = screenAt(NSMakePoint(origin.x + size.width/2, origin.y + size.height/2));
-    origin = clampOrigin(origin, screen.visibleFrame, size);
+    self.bottomInset = MIN(size.height, MAX(0, [pos[@"bottomInset"] doubleValue]));
+    NSScreen *screen = screenAt(NSMakePoint(origin.x + size.width/2, origin.y + (size.height+self.bottomInset)/2));
+    origin = clampOrigin(origin, screen, size, self.bottomInset);
     self.panel = [[NSPanel alloc] initWithContentRect:(NSRect){origin, size}
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
-    self.panel.title = @"鲸鱼娘桌宠";
+    self.panel.title = @"鲸鱼娘桌面伙伴";
     self.panel.delegate = self;
     self.panel.opaque = NO;
     self.panel.backgroundColor = NSColor.clearColor;
@@ -116,8 +121,8 @@ static BOOL displayIsCovered(NSScreen *screen) {
 - (void)refreshVisibility {
     if (!self.ready) return;
     NSRect frame = self.panel.frame;
-    NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame)));
-    if (!screen || displayIsCovered(screen)) {
+    NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame) + self.bottomInset/2));
+    if (self.petClosed || !screen || displayIsCovered(screen)) {
         self.hover.fireDate = NSDate.distantFuture;
         [self.panel orderOut:nil];
     } else if (!self.panel.visible) {
@@ -128,9 +133,9 @@ static BOOL displayIsCovered(NSScreen *screen) {
 }
 - (void)displayChanged:(NSNotification *)note {
     NSRect frame = self.panel.frame;
-    NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame)));
+    NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame) + self.bottomInset/2));
     if (screen && !NSIsEmptyRect(screen.visibleFrame)) {
-        NSPoint origin = clampOrigin(frame.origin, screen.visibleFrame, frame.size);
+        NSPoint origin = clampOrigin(frame.origin, screen, frame.size, self.bottomInset);
         if (!NSEqualPoints(frame.origin, origin)) [self.panel setFrameOrigin:origin];
     }
     [self spaceChanged:note];
@@ -143,17 +148,21 @@ static BOOL displayIsCovered(NSScreen *screen) {
 }
 - (void)windowDidChangeScreen:(NSNotification *)note { [self spaceChanged:note]; }
 - (void)updatePointer {
-    if (self.testingPointer || !self.panel.visible || !self.panel.ignoresMouseEvents || NSEvent.pressedMouseButtons) return;
+    if (self.testingPointer || !self.panel.visible || NSEvent.pressedMouseButtons) return;
     NSPoint p = NSEvent.mouseLocation;
     NSRect frame = self.panel.frame;
-    if (!NSPointInRect(p, frame)) return;
+    if (!NSPointInRect(p, frame)) {
+        self.panel.ignoresMouseEvents = YES;
+        return;
+    }
     NSString *js = [NSString stringWithFormat:
-        @"document.elementFromPoint(%f,%f)?.matches('canvas,button') === true", p.x-NSMinX(frame), NSMaxY(frame)-p.y];
+        @"document.elementFromPoint(%f,%f)?.matches('canvas[role=button],button') === true", p.x-NSMinX(frame), NSMaxY(frame)-p.y];
     self.testingPointer = YES;
     [self.view evaluateJavaScript:js completionHandler:^(id value, NSError *error) {
         self.testingPointer = NO;
-        if (!error && [value boolValue] && NSEqualPoints(p, NSEvent.mouseLocation))
-            self.panel.ignoresMouseEvents = NO;
+        if (!NSEvent.pressedMouseButtons && NSEqualPoints(p, NSEvent.mouseLocation) &&
+            NSEqualRects(frame, self.panel.frame))
+            self.panel.ignoresMouseEvents = error || ![value boolValue];
     }];
 }
 - (void)windowDidMove:(NSNotification *)note {
@@ -166,9 +175,35 @@ static BOOL displayIsCovered(NSScreen *screen) {
 - (void)savePosition {
     if (!NSScreen.screens.firstObject) return;
     NSRect f = self.panel.frame;
-    NSDictionary *pos = @{@"x":@(f.origin.x), @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(f))};
+    NSDictionary *pos = @{@"bottomInset":@(self.bottomInset), @"x":@(f.origin.x), @"y":@(NSMaxY(NSScreen.screens.firstObject.frame)-NSMaxY(f))};
     NSData *data = [NSJSONSerialization dataWithJSONObject:pos options:0 error:nil];
     [data writeToFile:[self.directory stringByAppendingPathComponent:@"window.json"] atomically:YES];
+}
+- (void)selectPetItem:(NSMenuItem *)item { self.menuChoice = item.representedObject; }
+- (void)showPetMenu:(NSDictionary *)prefs {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"桌面伙伴"];
+    NSMenuItem *resize = [menu addItemWithTitle:@"调整大小" action:nil keyEquivalent:@""];
+    NSMenu *sizes = [[NSMenu alloc] initWithTitle:resize.title];
+    for (NSArray *row in @[@[@"小 · 2×", @2], @[@"标准 · 3×", @3], @[@"大 · 4×", @4]]) {
+        NSMenuItem *item = [sizes addItemWithTitle:row[0] action:@selector(selectPetItem:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = [NSString stringWithFormat:@"scale-%@", row[1]];
+        if ([row[1] isEqual:prefs[@"scale"]]) item.state = NSControlStateValueOn;
+    }
+    resize.submenu = sizes;
+    for (NSArray *row in @[@[@"工作提醒气泡", @"bubbles"], @[@"互动音效", @"sound"], @[@"关闭桌面伙伴", @"close"]]) {
+        BOOL close = [row[1] isEqual:@"close"];
+        if (close) [menu addItem:NSMenuItem.separatorItem];
+        NSMenuItem *item = [menu addItemWithTitle:row[0] action:@selector(selectPetItem:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = row[1];
+        if (!close && [prefs[row[1]] boolValue]) item.state = NSControlStateValueOn;
+    }
+    self.menuChoice = nil;
+    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+    NSString *choice = self.menuChoice ? [NSString stringWithFormat:@"'%@'", self.menuChoice] : @"null";
+    NSString *js = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('whale-menu-result',{detail:%@}))", choice];
+    [self.view evaluateJavaScript:js completionHandler:nil];
 }
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)msg {
     if (!msg.frameInfo.mainFrame || ![msg.body isKindOfClass:NSDictionary.class]) return;
@@ -178,18 +213,34 @@ static BOOL displayIsCovered(NSScreen *screen) {
         self.ready = YES;
         [self refreshVisibility];
         puts("ready"); fflush(stdout);
+    } else if ([type isEqual:@"menu"] && [data isKindOfClass:NSDictionary.class]) {
+        [self showPetMenu:data];
+    } else if ([type isEqual:@"closed"] && [data isKindOfClass:NSNumber.class]) {
+        self.petClosed = [data boolValue];
+        [self refreshVisibility];
     } else if ([type isEqual:@"disconnected"]) {
         // A hidden WKWebView may suspend JS timers during fullscreen or screen sleep.
         [self performSelector:@selector(lostHost) withObject:nil afterDelay:8];
     } else if ([type isEqual:@"connected"]) {
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(lostHost) object:nil];
+    } else if ([type isEqual:@"foot"] && [data isKindOfClass:NSNumber.class]) {
+        NSRect f = self.panel.frame;
+        CGFloat foot = [data doubleValue];
+        if (!isfinite(foot) || foot <= 0 || foot > NSHeight(f)) return;
+        NSScreen *screen = screenAt(NSMakePoint(NSMidX(f), NSMidY(f) + self.bottomInset/2));
+        CGFloat oldBottom = NSMinY(screen.frame) - self.bottomInset;
+        self.bottomInset = NSHeight(f) - foot;
+        NSPoint p = f.origin;
+        if (fabs(p.y - oldBottom) <= 1) p.y = NSMinY(screen.frame) - self.bottomInset;
+        p = clampOrigin(p, screen, f.size, self.bottomInset);
+        if (!NSEqualPoints(p, f.origin)) [self.panel setFrameOrigin:p];
     } else if ([type isEqual:@"pass"] && [data isKindOfClass:NSNumber.class]) {
         if (!NSEvent.pressedMouseButtons) self.panel.ignoresMouseEvents = [data boolValue];
     } else if ([type isEqual:@"move"] && [data isKindOfClass:NSArray.class] && [data count] == 2) {
         NSRect f = self.panel.frame;
         NSPoint p = NSMakePoint(f.origin.x + [data[0] doubleValue], f.origin.y - [data[1] doubleValue]);
         if (isfinite(p.x) && isfinite(p.y))
-            [self.panel setFrameOrigin:clampOrigin(p, screenAt(NSEvent.mouseLocation).visibleFrame, f.size)];
+            [self.panel setFrameOrigin:clampOrigin(p, screenAt(NSEvent.mouseLocation), f.size, self.bottomInset)];
     } else if ([type isEqual:@"quit"]) [NSApp terminate:nil];
 }
 - (void)lostHost { [NSApp terminate:nil]; }
@@ -227,7 +278,7 @@ int main(int argc, const char *argv[]) {
             [NSApp run];
             return 0;
         }
-        fprintf(stderr,"没有可连接的桌宠 Host。\n");
+        fprintf(stderr,"没有可连接的桌面伙伴 Host。\n");
         return 1;
     }
 }

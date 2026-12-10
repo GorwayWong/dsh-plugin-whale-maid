@@ -20,7 +20,7 @@ import {
   type ImageConfig,
 } from '../forge/forge'
 import { launchWindows } from './windows'
-import { launchDesktop, startCompanion } from './companion'
+import { macCompanion, startCompanion } from './companion'
 interface Agent {
   session: { id: string; header?: {cwd?:string; createdAt?:number} }
 }
@@ -333,21 +333,23 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         starting = undefined
         throw e
       }))
-    let stopDesktop: (() => void) | undefined
+    let desktop: ReturnType<typeof launchWindows> | undefined
     // Windows uses inherited pipes. Starting its window needs no HTTP listener.
-    const windowsDesktop = () => (stopDesktop ??= launchWindows(engine, root, () => {
-      stopDesktop = undefined
-    }))
+    const windowsDesktop = () => {
+      desktop ??= launchWindows(engine, root, () => { desktop = undefined })
+      return desktop.open()
+    }
     const macDesktop = process.platform === 'darwin' && !!process.env.DSH_CLIENT_VERSION
-    if (macDesktop) {
+    const macWindow = macDesktop ? macCompanion(engine, root) : undefined
+    if (macWindow) {
       try {
         await enable()
-        stopDesktop = launchDesktop(engine, root)
+        void macWindow.open().catch((err) => console.warn('桌面伙伴使用应用内显示：', err))
       } catch (err) {
-        console.warn('桌宠使用应用内显示：', err)
+        console.warn('桌面伙伴使用应用内显示：', err)
       }
     } else if (process.platform === 'win32' && (process.env.DSH_CLIENT_VERSION || options.companion)) {
-      windowsDesktop()
+      void windowsDesktop().catch(error => console.warn('桌面伙伴使用应用内显示：',error))
       if (options.companion) await enable()
     } else if (options.companion) await enable()
     let cfg = imageSettings.active()
@@ -776,8 +778,24 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             syncImageConfig()
             return Response.json({ keyHint:imageKeyHint(saved), profiles:imageSettings.previews(), baseURL:saved.baseURL })
           }
+          case 'close-pet':
+            engine.setPetClosed(true)
+            break
+          case 'reopen-mac-pet': {
+            if (!macWindow) throw Error('仅支持 Mac 桌面版')
+            await enable()
+            const wasClosed = engine.petClosed
+            engine.setPetClosed(false)
+            const status = await macWindow.open()
+            return Response.json({ status: wasClosed ? 'opened' : status })
+          }
           case 'companion':
-            if (process.platform === 'win32') windowsDesktop()
+            engine.setPetClosed(false)
+            if (process.platform === 'win32') {
+              await enable()
+              try { return Response.json({status:await windowsDesktop()}) }
+              catch { return Response.json({error:'独立窗口启动失败，已切回应用内显示。'}, {status:503}) }
+            }
             await enable()
             break
           case 'build-api': {
@@ -827,7 +845,8 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
     })
     return async () => {
       for (const detach of presetSkills.values()) detach()
-      stopDesktop?.()
+      macWindow?.stop()
+      desktop?.stop()
       await stopWatch()
       await starting
       await stopLocal?.()

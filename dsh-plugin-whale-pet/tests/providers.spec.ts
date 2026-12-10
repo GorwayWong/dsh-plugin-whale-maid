@@ -5,7 +5,7 @@ import jpeg from 'jpeg-js'
 import { expect, it, vi } from 'vitest'
 import { builtins } from '../src/core/model'
 import { imageProviders } from '../src/core/image-providers'
-import { anchors, forgeAction, imageKey } from '../src/forge/forge'
+import { anchors, forgeAction, imageKey, imageKeyHint, listImageModels } from '../src/forge/forge'
 
 it.each(['gemini', 'doubao', 'qwen'] as const)('%s 使用双参考、独立密钥和原始动作模板并去除色键', async provider => {
   const action = builtins.find(a => a.id === 'write_docs')!
@@ -81,4 +81,23 @@ it.each(['gemini','doubao','qwen'] as const)('兼容 %s 的不同模型参数或
     expect((await forgeAction(builtins[0],{provider,model,key:'fixture'})).source).toEqual(png)
     expect(mock).toHaveBeenCalledTimes(1)
   } finally { vi.unstubAllGlobals() }
+})
+
+it('模型查询保留兼容地址前缀并去重，密钥提示仅显示首尾', async () => {
+  const config = {baseURL:'https://example.test/gateway/v1/', key:'abcd-secrets-1234'}
+  expect(imageKeyHint(config)).toBe('abcd****1234')
+  expect(imageKeyHint({key:'123456789012345'})).toBe('****')
+  const network = vi.fn().mockResolvedValue(Response.json({data:[{id:'sprite'}, null, {id:'sprite'}]}))
+  vi.stubGlobal('fetch', network)
+  try {
+    expect(await listImageModels(config, new AbortController().signal)).toEqual(['sprite'])
+    expect(network).toHaveBeenCalledWith('https://example.test/gateway/v1/models',
+      expect.objectContaining({headers:{Authorization:'Bearer ' + config.key}, redirect:'error'}))
+  } finally { vi.unstubAllGlobals() }
+})
+
+it('环境变量提供的凭据只显示来源', () => {
+  vi.stubEnv('ARK_API_KEY','env-fixture-for-testing')
+  try { expect(imageKeyHint({provider:'doubao'})).toBe('已通过环境变量配置') }
+  finally { vi.unstubAllEnvs() }
 })

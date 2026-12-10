@@ -168,7 +168,9 @@ it('四个睡姿各自修整尾尖，再按原顺序循环', () => {
 it('循环动作只为每个不同姿势读取一次点击区域', async () => {
   vi.useFakeTimers()
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-  const getImageData = vi.fn(() => ({ data:new Uint8Array(64*64*4) }))
+  const data = new Uint8Array(64 * 64 * 4)
+  data.set([0, 0, 0, 23, 0, 0, 0, 255, 0, 0, 0, 23], (64 + 2) * 4)
+  const getImageData = vi.fn(() => ({ data }))
   const drawImage = vi.fn()
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
     () => ({ drawImage, clearRect() {}, getImageData }) as unknown as CanvasRenderingContext2D)
@@ -176,10 +178,12 @@ it('循环动作只为每个不同姿势读取一次点击区域', async () => {
     onload?: () => void
     set src(_:string) { this.onload?.() }
   })
-  const root = createRoot(document.createElement('div'))
+  const container = document.createElement('div')
+  const root = createRoot(container)
   try {
     const pack = { ...builtins[0], url:'idle.png', origin:'codex' as const }
-    await act(() => root.render(<Player pack={pack} scale={3} hit />))
+    await act(() => root.render(<Player pack={pack} scale={2} hit />))
+    expect(container.querySelectorAll('canvas')[1].style.clipPath).toBe('path("M6 2h2v2h-2Z")')
     await vi.advanceTimersByTimeAsync(12_000)
     expect(getImageData).toHaveBeenCalledTimes(pack.frames)
     expect(drawImage.mock.calls.length).toBeGreaterThan(40)

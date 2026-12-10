@@ -21,7 +21,7 @@ public class Strip {
 }
 public class Preferences { public int scale = 3; public bool bubbles = true, sound; }
 public class Notice { public string id, kind; }
-public class State { public Strip[] packs; public Strip customPack; public string action; public Preferences preferences; public Notice notice; }
+public class State { public int openRequest; public bool petClosed; public Strip[] packs; public Strip customPack; public string action; public Preferences preferences; public Notice notice; }
 
 [ComImport, Guid("A5CD92FF-29BE-454C-8D04-D82879FB3F1B"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
 interface IVirtualDesktopManager {
@@ -37,6 +37,8 @@ class WindowsPet : Form {
     [DllImport("user32")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, WinEvent callback, uint process, uint thread, uint flags);
     [DllImport("user32")] static extern bool UnhookWinEvent(IntPtr hook);
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
     [DllImport("user32")] static extern bool RegisterShellHookWindow(IntPtr window);
     [DllImport("user32")] static extern bool DeregisterShellHookWindow(IntPtr window);
     [DllImport("user32", CharSet=CharSet.Unicode)] static extern int RegisterWindowMessage(string message);
@@ -73,8 +75,9 @@ class WindowsPet : Form {
     Notice notice;
     string action = "idle", interaction, painted;
     Strip active, custom;
-    int frame;
+    int frame, acknowledgedRequest;
     Point location, pressAt, pressLocation;
+    bool petClosed;
     Rectangle closeBox;
     const uint Foreground = 3, LocationChange = 0x800B, DesktopSwitch = 0x20;
     const int margin = 32;
@@ -140,10 +143,22 @@ class WindowsPet : Form {
         prefs = state.preferences ?? prefs;
         notice = state.notice;
         action = state.action;
-        if (!initialized) {
+        if (!initialized || petClosed != state.petClosed) {
+            petClosed = state.petClosed;
             initialized = true;
+            if (petClosed) {
+                Hide();
+                ReleaseFrames();
+                pressed = dragging = false;
+                interaction = null;
+                return;
+            }
             RefreshVisibility(true);
         } else if (!full) RefreshFrames();
+        if (!petClosed && state.openRequest > acknowledgedRequest && (full || (Visible && surfaces.Count > 0))) {
+            acknowledgedRequest = state.openRequest;
+            Console.WriteLine("ready " + acknowledgedRequest + (full ? " fullscreen" : " window"));
+        }
     }
 
     void OnWinEvent(IntPtr hook, uint type, IntPtr hwnd, int obj, int child, uint thread, uint time) {
@@ -176,6 +191,7 @@ class WindowsPet : Form {
             pt.X + r.right >= screen.Right && pt.Y + r.bottom >= screen.Bottom;
     }
     void RefreshVisibility(bool initial) {
+        if (petClosed) return;
         var next = GetForegroundWindow();
         bool switched = next != foreground;
         if (switched) {
@@ -231,14 +247,14 @@ class WindowsPet : Form {
     }
 
     void RefreshFrames() {
-        if (full) return;
+        if (petClosed || full) return;
         uint dpi = 96;
         try { dpi = GetDpiForWindow(Handle); } catch (EntryPointNotFoundException) { }
         int pixels = (int)Math.Round(64 * prefs.scale * (dpi == 0 ? 96 : dpi) / 96.0);
         if (SelectPlayableFrames(pixels)) return;
 
         // Nothing can be displayed on cold start. Closing releases the Host overlay.
-        Console.Error.WriteLine("没有可播放的桌宠动作，已回退到应用内显示。");
+        Console.Error.WriteLine("没有可播放的桌面伙伴动作，已回退到应用内显示。");
         Application.ExitThread();
     }
 
@@ -294,11 +310,14 @@ class WindowsPet : Form {
                     IntPtr handle;
                     if (!prepared.TryGetValue(index, out handle)) {
                         using (var bitmap = new Bitmap(dimensions.Width, dimensions.Height, PixelFormat.Format32bppPArgb))
-                        using (var g = Graphics.FromImage(bitmap)) {
-                            g.InterpolationMode = original ? InterpolationMode.HighQualityBilinear : InterpolationMode.NearestNeighbor;
-                            g.DrawImage(sheet, new Rectangle((dimensions.Width-pixels)/2, margin, pixels, pixels),
-                                index * side, 0, side, side, GraphicsUnit.Pixel);
-                            nextClose = DrawNotice(g, dimensions.Width);
+                        {
+                            using (var g = Graphics.FromImage(bitmap)) {
+                                g.InterpolationMode = original ? InterpolationMode.HighQualityBilinear : InterpolationMode.NearestNeighbor;
+                                g.DrawImage(sheet, new Rectangle((dimensions.Width-pixels)/2, margin, pixels, pixels),
+                                    index * side, 0, side, side, GraphicsUnit.Pixel);
+                                nextClose = DrawNotice(g, dimensions.Width);
+                            }
+                            ClearFaintPixels(bitmap);
                             handle = bitmap.GetHbitmap(Color.FromArgb(0));
                             prepared.Add(index, handle);
                         }
@@ -332,6 +351,22 @@ class WindowsPet : Form {
             animation.Start();
         }
         return true;
+    }
+
+    // Windows layered windows pass clicks through only where alpha is exactly zero.
+    static void ClearFaintPixels(Bitmap bitmap) {
+        var bounds = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
+        var data = bitmap.LockBits(bounds, ImageLockMode.ReadWrite, PixelFormat.Format32bppPArgb);
+        try {
+            var row = new int[bitmap.Width];
+            for (int y = 0; y < bitmap.Height; y++) {
+                IntPtr start = IntPtr.Add(data.Scan0, y * data.Stride);
+                Marshal.Copy(start, row, 0, row.Length);
+                for (int x = 0; x < row.Length; x++)
+                    if (((uint)row[x] >> 24) < 24) row[x] = 0;
+                Marshal.Copy(row, 0, start, row.Length);
+            }
+        } finally { bitmap.UnlockBits(data); }
     }
 
     Rectangle DrawNotice(Graphics g, int windowWidth) {
@@ -383,13 +418,7 @@ class WindowsPet : Form {
 
     protected override void OnMouseDown(MouseEventArgs e) {
         base.OnMouseDown(e);
-        if (e.Button == MouseButtons.Right) {
-            var menu = new ContextMenuStrip();
-            menu.Items.Add(prefs.bubbles ? "关闭气泡" : "显示气泡", null, delegate { prefs.bubbles = !prefs.bubbles; SavePrefs(); });
-            menu.Items.Add(prefs.sound ? "关闭音效" : "开启音效", null, delegate { prefs.sound = !prefs.sound; SavePrefs(); });
-            menu.Closed += delegate { menu.Dispose(); };
-            menu.Show(Cursor.Position);
-        } else if (e.Button == MouseButtons.Left) {
+        if (e.Button == MouseButtons.Left) {
             if (notice != null && closeBox.Contains(e.Location)) { Console.WriteLine("dismiss " + notice.id); return; }
             pressed = Capture = true;
             pressAt = Cursor.Position;
@@ -413,6 +442,34 @@ class WindowsPet : Form {
     }
     protected override void OnMouseUp(MouseEventArgs e) {
         base.OnMouseUp(e);
+        if (e.Button == MouseButtons.Right) {
+            var menu = new ContextMenuStrip();
+            var resize = new ToolStripMenuItem("调整大小");
+            var labels = new[] { "小 · 2×", "标准 · 3×", "大 · 4×" };
+            for (int i = 0; i < labels.Length; i++) {
+                int scale = i + 2;
+                var item = new ToolStripMenuItem(labels[i]);
+                item.Checked = prefs.scale == scale;
+                item.Click += delegate {
+                    if (prefs.scale == scale) return;
+                    prefs.scale = scale;
+                    SavePrefs();
+                };
+                resize.DropDownItems.Add(item);
+            }
+            menu.Items.Add(resize);
+            ((ToolStripMenuItem)menu.Items.Add("工作提醒气泡", null, delegate { prefs.bubbles = !prefs.bubbles; SavePrefs(); })).Checked = prefs.bubbles;
+            ((ToolStripMenuItem)menu.Items.Add("互动音效", null, delegate { prefs.sound = !prefs.sound; SavePrefs(); })).Checked = prefs.sound;
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("关闭桌面伙伴", null, delegate { Console.WriteLine("close-pet"); });
+            menu.Closed += delegate {
+                PostMessage(Handle, 0, IntPtr.Zero, IntPtr.Zero);
+                menu.Dispose();
+            };
+            SetForegroundWindow(Handle);
+            menu.Show(this, e.Location);
+            return;
+        }
         if (!pressed || e.Button != MouseButtons.Left) return;
         Console.WriteLine("wake");
         pressed = Capture = false;

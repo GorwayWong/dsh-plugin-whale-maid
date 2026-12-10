@@ -5,7 +5,7 @@
   "fps": 8,
   "loops": 0,
   "story": "拖动时手套持续握住头顶，人物随手轻微摆动。各帧手套保持相同位置，松开后恢复待机站姿。",
-  "bubble": "移动桌宠",
+  "bubble": "移动桌面伙伴",
   "origin": "placeholder",
   "sha256": "9aff9fe23916c7a8e1a32180fa4348d41335ffecd5f392a0d86752e208017a2f",
   "revision": "8ee988312b62"

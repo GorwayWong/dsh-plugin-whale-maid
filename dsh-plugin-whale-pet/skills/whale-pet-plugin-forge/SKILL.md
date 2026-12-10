@@ -1,6 +1,6 @@
 ---
 name: whale-pet-plugin-forge
-description: 为当前 DSH 会话已安装的 Cordis 插件、Skill 或 MCP 工具设计鲸鱼娘四帧分镜、编译专属精灵图并即时预览。适用于“为代码审阅插件做一个桌宠动作”等请求。
+description: 为当前 DSH 会话已安装的 Cordis 插件、Skill 或 MCP 工具设计鲸鱼娘四帧分镜、编译专属精灵图并即时预览。适用于“为代码审阅插件做一个桌面伙伴动作”等请求。
 ---
 
 先调用 `scan_installed_extensions`，从返回的 extensions 定位目标。若只知道显示名，使用扫描结果的 id。tools 为空时，可让用户从 candidates 确认要绑定的工具；请勿根据名字猜归属。

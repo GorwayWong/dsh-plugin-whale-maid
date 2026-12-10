@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { VersionReview } from './VersionReview'
-import { ActionPreview, prefs, setPrefs } from './pet/Pet'
+import { ActionPreview, petSizes, prefs, setPrefs } from './pet/Pet'
 import { imageProviders, type ImageDestination, type ImageProvider } from '../core/image-providers'
 import { settingsStyle } from './settings-style'
 import { workshopSkill } from '../core/model'
@@ -137,7 +137,7 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
   const pack = packs.find((v) => v.id === id) ?? packs.find(v => v.id === 'idle')
   const selected = rows.find(r => r.id === selectedId) ?? rows[0]
   const changePrefs = (patch: Partial<typeof p>) => {
-    const value = { ...p, ...patch }
+    const value = { ...prefs(), ...patch }
     setPrefs(value)
     update(value)
   }
@@ -167,17 +167,30 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
           </div>
         </div>
         <div className="wp-group">
-          <label className="wp-row">桌面伙伴大小<select value={p.scale} onChange={e => changePrefs({scale: Number(e.target.value) as 2 | 3 | 4})}>
-            <option value={2}>小 · 2×</option><option value={3}>标准 · 3×</option><option value={4}>大 · 4×</option>
-          </select></label>
+          <label className="wp-row">桌面伙伴大小
+            <select value={p.scale} onChange={e => {
+              const size = petSizes.find(({scale}) => String(scale) === e.target.value)
+              if (size) changePrefs({ scale: size.scale })
+            }}>
+              {petSizes.map(({scale, label}) => <option key={scale} value={scale}>{label}</option>)}
+            </select>
+          </label>
           {(['bubbles', 'sound'] as const).map(k =>
             <label key={k} className="wp-row">{k === 'bubbles' ? '工作提醒气泡' : '互动音效'}
               <input type="checkbox" checked={p[k]} onChange={e => changePrefs({[k]: e.target.checked})} />
             </label>)}
         </div>
-        <details><summary>桌面伴侣</summary>
-          <button disabled={busy} onClick={() => run(async () => { await call('action', { op: 'companion' }); return '已启用本机伴侣事件流' })}>启用本机伴侣事件流</button>
-        </details>
+        <div className="wp-group">
+          <button disabled={busy} onClick={() => run(async () => {
+            if (macDesktop) {
+              const result = await call('action', { op: 'reopen-mac-pet' })
+              return result.status === 'already-open' ? '桌面伙伴已经开着了' : '桌面伙伴已重新打开'
+            }
+            const result = await call('action', { op: 'companion' })
+            if (result.status === 'fullscreen') return '桌面伙伴已就绪，退出全屏后显示。'
+            return '已打开桌面伙伴'
+          })}>打开桌面伙伴</button>
+        </div>
       </>}
       {page === '动作工坊' && <>
         <div className="wp-stack">

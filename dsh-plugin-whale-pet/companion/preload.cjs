@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('whale', {
     return () => ipcRenderer.removeListener('whale:frame', cb)
   },
   preferences: (p) => ipcRenderer.send('whale:preferences', p),
+  menu: (p) => ipcRenderer.invoke('whale:menu', p),
+  closePet: () => ipcRenderer.invoke('whale:close-pet'),
   wake: () => ipcRenderer.send('whale:wake'),
   dismiss: (id) => ipcRenderer.invoke('whale:dismiss', id),
   move: (x, y) => ipcRenderer.send('whale:move', x, y),

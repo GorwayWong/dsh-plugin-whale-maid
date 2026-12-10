@@ -1,6 +1,43 @@
 [
   {
     "skills": [
+      "code-review",
+      "code-review-expert"
+    ],
+    "sheet": "examples/skill-animation/code-review.png",
+    "frames": 4,
+    "fps": 6,
+    "loops": 0,
+    "view": "side",
+    "story": "展开代码卷轴，逐项审阅。",
+    "bubble": "逐项审阅"
+  },
+  {
+    "skills": [
+      "deepxiv-cli"
+    ],
+    "sheet": "assets/original/search_web.png",
+    "view": "side",
+    "frames": 4,
+    "fps": 6,
+    "loops": 0,
+    "story": "用放大镜在屏幕上检索文献。",
+    "bubble": "检索文献"
+  },
+  {
+    "skills": [
+      "improve"
+    ],
+    "sheet": "assets/skill-defaults/improve.png",
+    "view": "side",
+    "frames": 6,
+    "fps": 5,
+    "loops": 0,
+    "story": "左手稳住斜放的材料，右手执红笔。先低头读材料，抬眼并将笔往颊边带，停一下想清楚；视线落向桌上笔记，落笔写下一条改进建议，随后提笔回看材料，接回开头。",
+    "bubble": "整理改进建议"
+  },
+  {
+    "skills": [
       "frontend-design"
     ],
     "sheet": "assets/skill-defaults/frontend-design.png",

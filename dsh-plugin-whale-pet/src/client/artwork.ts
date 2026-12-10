@@ -27,5 +27,8 @@ const grip = { first: 2, count: 1, frames: [0], hold: true, scale: 1, thumbnail:
 
 // The packaged strip keeps the original resolution and only the poses used in playback.
 export function playbackUrl(source: string) {
+  const name = source.slice(source.lastIndexOf('/') + 1)
+  if (name === 'sleep-original-5cc170be861a.png' || name === 'search_web-original-04f4b85da27a.png')
+    return source.replace(/\.png$/, '-playback.png')
   return interactionClip(source) ? source.replace(/\.png$/, '-poses.png') : source
 }

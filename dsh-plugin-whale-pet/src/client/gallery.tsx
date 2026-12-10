@@ -14,7 +14,7 @@ function Gallery() {
   return (
     <main>
       <header>
-        <h1>鲸鱼娘动作图鉴</h1>
+        <h1>桌面伙伴动作图鉴</h1>
         <span>原画动作预览</span>
       </header>
       <section className="stage">

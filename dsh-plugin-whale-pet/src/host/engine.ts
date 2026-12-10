@@ -145,8 +145,20 @@ export class Engine {
     this.publish()
   }
   windowsFullscreen = false
+  petClosed = false
+  setPetClosed(closed: boolean) {
+    if (this.petClosed === closed) return
+    this.petClosed = closed
+    this.publish()
+  }
   desktopReady = false
+  private companionConnected = false
   preferences?: Preferences
+  setCompanionConnected(connected: boolean) {
+    if (this.companionConnected === connected) return
+    this.companionConnected = connected
+    this.publish()
+  }
   setDesktopReady(ready: boolean, windowsFullscreen = false) {
     if (this.desktopReady === ready && this.windowsFullscreen === windowsFullscreen) return
     this.windowsFullscreen = windowsFullscreen
@@ -154,7 +166,7 @@ export class Engine {
     this.publish()
   }
   setPreferences(value: unknown) {
-    if (!isPreferences(value)) throw Error('无效的桌宠设置')
+    if (!isPreferences(value)) throw Error('无效的桌面伙伴设置')
     const p = this.preferences
     if (
       p &&
@@ -178,6 +190,8 @@ export class Engine {
     return {
       action: this.fsm.action,
       desktopReady: this.desktopReady,
+      companionConnected: this.companionConnected,
+      petClosed: this.petClosed,
       windowsNative: process.platform === 'win32',
       windowsFullscreen: this.windowsFullscreen,
       preferences: this.preferences,

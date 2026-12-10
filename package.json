@@ -2,7 +2,7 @@
   "name": "dsh-plugin-whale-maid",
   "version": "0.1.0",
   "private": true,
-  "description": "Whale Maid character reference for DeepSeek Harness",
+  "description": "Whale Desktop Pal character reference for DeepSeek Harness",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/GorwayWong/dsh-plugin-whale-maid.git"

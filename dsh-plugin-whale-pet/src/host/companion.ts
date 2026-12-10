@@ -9,28 +9,52 @@ import { join } from 'node:path'
 import { homedir } from 'node:os'
 import { isPreferences } from '../core/model'
 import type { Engine } from './engine'
-export function launchDesktop(engine: Engine, root: string) {
-  const child = spawn(
-    join(root, 'lib/whale-pet-mac'),
-    ['--host-pid=' + process.pid],
-    {
-      stdio: ['ignore', 'pipe', 'inherit'],
+export function macCompanion(engine: Engine, root: string) {
+  let active: { ready: Promise<void>; stop: () => void } | undefined
+  let disposed = false
+  return {
+    async open() {
+      if (disposed) throw Error('桌面伙伴插件已关闭')
+      if (active) {
+        await active.ready
+        return 'already-open'
+      }
+      const child = spawn(join(root, 'lib/whale-pet-mac'), ['--host-pid=' + process.pid], {
+        stdio: ['ignore', 'pipe', 'inherit'],
+      })
+      const lines = createInterface({ input: child.stdout })
+      const ready = new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(Error('桌面伙伴启动超时'))
+          child.kill()
+        }, 15000)
+        lines.on('line', (line) => {
+          if (line !== 'ready' || disposed) return
+          clearTimeout(timeout)
+          engine.setDesktopReady(true)
+          resolve()
+        })
+        child.once('error', reject)
+        child.once('close', () => {
+          clearTimeout(timeout)
+          active = undefined
+          engine.setDesktopReady(false)
+          reject(Error('桌面伙伴窗口已退出'))
+        })
+      })
+      active = { ready, stop: () => child.kill() }
+      await ready
+      return 'opened'
     },
-  )
-  const lines = createInterface({ input: child.stdout })
-  lines.on('line', (line) => {
-    if (line === 'ready') engine.setDesktopReady(true)
-  })
-  child.on('error', (error) =>
-    console.warn('桌宠窗口启动失败：', error.message),
-  )
-  child.on('close', () => engine.setDesktopReady(false))
-  return () => {
-    child.kill()
+    stop() {
+      disposed = true
+      active?.stop()
+    },
   }
 }
-export async function startCompanion(engine: Engine, launchWindows?: () => void) {
+export async function startCompanion(engine: Engine, launchWindows?: () => Promise<string>) {
   const token = randomBytes(32).toString('hex')
+  let streams = 0
   const server = createServer((req, res) => {
     const auth = Buffer.from(req.headers.authorization ?? ''),
       expected = Buffer.from('Bearer ' + token)
@@ -45,8 +69,8 @@ export async function startCompanion(engine: Engine, launchWindows?: () => void)
       return
     }
     if (launchWindows && !native && req.method === 'POST' && req.url === '/launch') {
-      launchWindows()
-      res.writeHead(204).end()
+      engine.setPetClosed(false)
+      void launchWindows().then(() => res.writeHead(204).end(), () => res.writeHead(503).end())
       return
     }
     if (native && req.method === 'GET' && path !== 'events') {
@@ -80,7 +104,8 @@ export async function startCompanion(engine: Engine, launchWindows?: () => void)
       stream.pipe(res)
       return
     }
-    if (native && req.method === 'POST' && path === 'preferences') {
+    const route = native ? '/' + path : req.url
+    if (req.method === 'POST' && route === '/preferences') {
       let body = ''
       req.on('data', (chunk) => {
         body += chunk
@@ -98,7 +123,11 @@ export async function startCompanion(engine: Engine, launchWindows?: () => void)
       })
       return
     }
-    const route = native ? '/' + path : req.url
+    if (req.method === 'POST' && route === '/close-pet') {
+      engine.setPetClosed(true)
+      res.writeHead(204).end()
+      return
+    }
     if (req.method === 'POST' && route === '/wake') {
       engine.wake()
       res.writeHead(204).end()
@@ -139,16 +168,20 @@ export async function startCompanion(engine: Engine, launchWindows?: () => void)
           '\n\n',
       )
     }
+    if (++streams === 1) engine.setCompanionConnected(true)
     send()
     engine.bus.on('change', send)
-    res.once('close', () => engine.bus.off('change', send))
+    res.once('close', () => {
+      engine.bus.off('change', send)
+      if (--streams === 0) engine.setCompanionConnected(false)
+    })
   })
   await new Promise<void>((ok, fail) => {
     server.once('error', fail)
     server.listen(0, '127.0.0.1', ok)
   })
   const address = server.address()
-  if (!address || typeof address === 'string') throw Error('本地伴侣启动失败')
+  if (!address || typeof address === 'string') throw Error('本地桌面伙伴启动失败')
   const dir = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'whale-pet')
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const file = join(dir, 'companion-' + process.pid + '.json')

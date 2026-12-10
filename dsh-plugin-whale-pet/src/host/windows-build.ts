@@ -30,7 +30,7 @@ export async function compileWindowsPet(source: string, output: string) {
       return
     } catch (error) { lastError = error }
   }
-  throw lastError ?? new Error('未找到 .NET Framework 4.x 编译器。可安装含 Windows 伴侣的构建，或用 WHALE_PET_CSC 指定兼容 csc.exe 的绝对路径。')
+  throw lastError ?? new Error('未找到 .NET Framework 4.x 编译器。可安装含 Windows 桌面伙伴的构建，或用 WHALE_PET_CSC 指定兼容 csc.exe 的绝对路径。')
 }
 
 export async function windowsExecutable(root: string) {
@@ -65,5 +65,5 @@ export async function windowsExecutable(root: string) {
       return target
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
-  throw new Error('无法写入 Windows 桌宠缓存目录。', { cause: lastError })
+  throw new Error('无法写入 Windows 桌面伙伴缓存目录。', { cause: lastError })
 }

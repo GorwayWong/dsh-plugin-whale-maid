@@ -34,7 +34,7 @@ if (windows || (native && !preferred)) {
           method: 'POST',
           headers: { Authorization: 'Bearer ' + token },
           redirect: 'error',
-          signal: AbortSignal.timeout(1500),
+          signal: AbortSignal.timeout(22000),
         })
         if (response.ok) process.exit(0)
         continue
@@ -56,7 +56,7 @@ if (windows || (native && !preferred)) {
     }
   }
   if (!active) {
-    console.error('请先在 Host 启用本机伴侣事件流。')
+    console.error('请先在 Host 启用本机桌面伙伴事件流。')
     process.exit(1)
   }
   args.push('--host-pid=' + active)
@@ -66,7 +66,7 @@ const child = spawn(binary, args, { stdio: 'inherit' })
 child.on('error', () => {
   console.error(
     native
-      ? '请先在 macOS 构建桌宠插件。'
+      ? '请先在 macOS 构建桌面伙伴插件。'
       : '请安装 Electron 或指定 ELECTRON_BIN。',
   )
   process.exitCode = 1

@@ -1,5 +1,5 @@
 {
-  "assets/actions.json": "66fcb02447b6b29697efa6693406eb25a9536cca58b946d23bcaf10744731140",
+  "assets/actions.json": "52d755cbe0ce375c80786d3fc7c46e5fc325ee42975ca95fe9082331a6d6c100",
   "assets/anchors/ref_back.png": "d9833a2fd599a650be7a40fb4d2652cc37ae539a32dac13e415d0016ce53d7bd",
   "assets/anchors/ref_front.png": "99bb8f1f3575c8ff3d7acd361d59c2f7aab85845db8742344d5371439a5329a9",
   "assets/anchors/ref_side.png": "583a5505b9fb86c21eec879461c263821a928119692d9d9220e3aecb8290a063",
@@ -11,7 +11,7 @@
   "assets/builtin/git_ops/sheet.png": "26b221316323372b051baaab219f790ca9ae2609d013ed60cfa063e1ca7b3d71",
   "assets/builtin/idle/pack.json": "9efc9b289f837678f1f9c01c3ea1aad1d82de7b5b609fd919a6d3d749bbd01cb",
   "assets/builtin/idle/sheet.png": "3d7ac593fc104c00bf75904d3b9a3fe05b7d5c4b77d69ce25d6c9911277748eb",
-  "assets/builtin/interact_drag/pack.json": "b6ec75c1bb3c75869570e3dc43bfc80890aaf228a0f518c09645c4393cb33f64",
+  "assets/builtin/interact_drag/pack.json": "227c85373c46fdecc37481143a05a2d5c9733dabeb6df3298a0ffa5fbc8a06e9",
   "assets/builtin/interact_drag/sheet.png": "ecb802d79e03c678b4ba3261ed6d574376cd80a0b23900602dd91ddaec88af0c",
   "assets/builtin/interact_pet/pack.json": "7a278669e3f151693b5bb9bbadeddf8f7f3545426ab35205fecf13f1166df326",
   "assets/builtin/interact_pet/sheet.png": "edcb802f148a356a25ebbe0071d092dca396beb8df04ddc5f3ff4b10f4fa52ba",

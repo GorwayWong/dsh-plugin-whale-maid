@@ -18,6 +18,9 @@ for (const [id, entry] of Object.entries(originals)) {
     const poses = new PNG({ width: side * clip.count, height: side })
     PNG.bitblt(sheet, poses, side * clip.first, 0, poses.width, side, 0, 0)
     await writeFile('lib/assets/' + playbackUrl(entry.original), PNG.sync.write(poses))
+  } else if (playbackUrl(entry.original) !== entry.original) {
+    const name = playbackUrl(entry.original)
+    await copyFile('assets/playback/' + name, 'lib/assets/' + name)
   }
 }
 for (const a of builtins) {
@@ -70,7 +73,7 @@ const css =
   '*{box-sizing:border-box}body{margin:0;background:#f2f6fa;color:#172849;font:16px system-ui,sans-serif}main{max-width:850px;margin:40px auto;padding:0 20px}header,.stage{display:flex;align-items:center;gap:20px}header{justify-content:space-between}h1{font-size:clamp(22px,4vw,36px);letter-spacing:-.04em}header span,code{color:#486991;font:13px monospace}.stage{background:#fdfefe;border:1px solid #cdd7eb;border-radius:16px;margin:15px 0 24px;overflow:hidden}.sprite{display:grid;place-items:center;width:55%;height:275px;background-color:#dfedf9;background-image:radial-gradient(#a9c3da 1px,transparent 1px);background-size:12px 12px}.detail h2{font-size:30px;margin:0 0 4px}.detail p{color:#475d78;font-size:14px}button{font:inherit;color:inherit;cursor:pointer;border:1px solid #c9d7e8;border-radius:8px;background:white;padding:6px 10px}button[aria-pressed=true]{border-color:#3f6ed1;background:#dbe9ff;color:#193c7e}.detail button{margin-right:4px}nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:8px}nav button{display:grid;justify-items:center;gap:3px;font-size:14px}nav span{display:block;width:64px;height:64px;image-rendering:pixelated;background-repeat:no-repeat}@media(max-width:520px){main{margin:12px auto}.stage{gap:7px}.sprite{width:58%;height:240px}.detail h2{font-size:23px}}'
 await writeFile(
   'lib/preview.html',
-  '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>鲸鱼娘动作图鉴</title><style>' +
+  '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面伙伴动作图鉴</title><style>' +
     css +
     '</style><div id="gallery"></div><script type="application/json" id="catalog">' +
     JSON.stringify(catalog).replaceAll('<', '\\u003c') +

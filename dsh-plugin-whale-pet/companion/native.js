@@ -7,13 +7,14 @@ async function send(path, data) {
     body: data && JSON.stringify(data),
     headers: { 'Content-Type': 'application/json' },
   })
-  if (!response.ok) throw Error('桌宠请求失败')
+  if (!response.ok) throw Error('桌面伙伴请求失败')
 }
 window.whale = {
   onFrame(fn) {
     const stream = new EventSource('events')
     let reconnecting = false
     let packs = [],
+      closed = false,
       ready = false
     stream.onmessage = ({ data }) => {
       if (reconnecting) {
@@ -29,6 +30,10 @@ window.whale = {
             'assets/',
           ),
         }))
+      if (closed !== !!frame.petClosed) {
+        closed = !!frame.petClosed
+        post('closed', closed)
+      }
       fn({ ...frame, packs })
       if (!ready) {
         ready = true
@@ -44,6 +49,12 @@ window.whale = {
     }
     return () => stream.close()
   },
+  foot: (fromTop) => post('foot', fromTop),
+  menu: (p) => new Promise(resolve => {
+    window.addEventListener('whale-menu-result', e => resolve(e.detail), {once:true})
+    post('menu', p)
+  }),
+  closePet: () => send('close-pet'),
   wake: () => send('wake').catch(console.warn),
   dismiss: (id) => send('dismiss/' + encodeURIComponent(id)),
   preferences: (p) => send('preferences', p).catch(console.warn),
