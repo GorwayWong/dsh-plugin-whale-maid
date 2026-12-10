@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
-import { workshopSkill, safeId, type Binding } from './model'
+import { workshopSkill, safeId, type ActivityNoticeKind, type Binding } from './model'
 export const skillPackId = (name: string) => 'skill-' + createHash('sha256').update(name).digest('hex').slice(0,24)
 export type PetEvent = {
   sessionId: string
   eventType: 'turn' | 'tool'
   status: 'start' | 'end' | 'error' | 'cancel'
   blocked?: boolean
+  questionPending?: boolean
   pluginId?: string
   skillName?: string
   toolName?: string
@@ -23,6 +24,14 @@ const writes =
   /^(write|edit|write_file|edit_file|apply_patch|replace_in_file|create_file|str_replace|multi_edit)$/
 const shells =
   /^(bash|shell|terminal|pwsh|exec_command|run_command|run_tests|build|test)$/
+const webTools = /^(web_search|fetch_url|web_fetch|browser_.*)$/
+
+export function activityNoticeKind(name: string): ActivityNoticeKind | undefined {
+  if (webTools.test(name)) return 'searching-web'
+  if (writes.test(name)) return 'writing-file'
+  if (shells.test(name) || name === 'git_ops') return 'running-command'
+}
+
 export function sanitize(
   sessionId: string,
   name: unknown,
@@ -98,7 +107,7 @@ export class ActionRouter {
     )
       return 'git_ops'
     if (searches.test(name)) return 'search_files'
-    if (/^(web_search|fetch_url|web_fetch|browser_.*)$/.test(name))
+    if (webTools.test(name))
       return 'search_web'
     if (writes.test(name) && e.fileExt)
       return docs.has(e.fileExt.slice(1)) ? 'write_docs' : 'write_code'
@@ -160,6 +169,9 @@ export class PetFSM {
   }
   isAction(key: string, action: string) {
     return this.active.get(key)?.action === action
+  }
+  isRunning(key: string) {
+    return this.active.get(key)?.expires === Infinity
   }
   wake(now: number) {
     this.touched = now

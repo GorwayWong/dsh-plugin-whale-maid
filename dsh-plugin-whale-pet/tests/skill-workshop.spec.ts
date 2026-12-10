@@ -62,9 +62,10 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
   const spec = JSON.stringify(propose(id, [], '代码审阅'))
   type ToolCall = (args: Record<string, unknown>, ex: object) => Promise<string>
   const calls = new Map<string, ToolCall>()
-  const ex = {agent:{session:{id:'workshop'}}, signal:new AbortController().signal}
+  const ex = {agent:{session:{id:'workshop'}}, callId:'image-build', signal:new AbortController().signal}
   const ask = vi.fn().mockResolvedValue({answers:[{id:'generate', selected:['仅本次使用 API']}]})
   const routes = new Map<string,(req:Request)=>Promise<Response>>()
+  const listeners = new Map<string, (...args: unknown[]) => unknown>()
   const services = {
     connection:{fetch:{register:(r:{path:string;fetch:(req:Request)=>Promise<Response>}) => routes.set(r.path,r.fetch)}},
     agents:{list:()=>[ex.agent]},
@@ -74,7 +75,7 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
   }
   const ctx = {
     ...services,
-    on: () => {},
+    on: (name: string, fn: (...args: unknown[]) => unknown) => listeners.set(name, fn),
     get: (service: keyof typeof services) => services[service],
     inject: (names: string[], fn: (s: unknown) => void) => { if (names[0] in services) fn(ctx) },
     effect: (fn: () => unknown) => fn(),
@@ -85,6 +86,25 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
   let close: (() => Promise<void>) | undefined
   try {
     close = await (apply(ctx as unknown as Parameters<typeof apply>[0]) as unknown as Promise<() => Promise<void>>)
+    const state = async () => (await routes.get('/api/whale-pet/state')!(new Request('http://localhost/api/whale-pet/state'))).json()
+    const session = ex.agent.session
+    const sessionEvent = listeners.get('session/event')!
+    const question = { ...ex, name:'ask_user_question', callId:'timed-question' }
+    sessionEvent(session, {type:'turn/start', data:{}})
+    await listeners.get('tools/execute')!(question, async () => {})
+    expect((await state()).notice?.kind).toBe('question')
+    listeners.get('tools/result')!(question, {isError:false, value:{pending:true}})
+    sessionEvent(session, {type:'turn/end', data:{reason:{kind:'completed'}}})
+    expect((await state()).notice?.kind).toBe('question')
+    sessionEvent(session, {type:'user/message', data:{source:{kind:'user-question-reply', callId:question.callId}}})
+    expect((await state()).notice?.kind).toBe('completed')
+    sessionEvent(session, {type:'turn/start', data:{}})
+    const cancelled = new AbortController()
+    const cancelledQuestion = {...question, callId:'cancelled-question', signal:cancelled.signal}
+    await listeners.get('tools/execute')!(cancelledQuestion, async () => {})
+    cancelled.abort()
+    listeners.get('tools/result')!(cancelledQuestion, {isError:true})
+    expect((await state()).notice).toBeNull()
     const build = (data: Record<string, unknown>) => calls.get('build_skill_sprite_pack')!({ skill_name: name, ...data }, ex)
     expect(await build({})).toContain('具备图像生成能力')
     const candidateResult = await build({ spec, png_base64: bytes.toString('base64') })
@@ -108,8 +128,12 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     expect(await build({ spec, png_path:'native.png' })).toContain('候选动画')
     await expect(build({spec,png_path:join(assets,'original/write_docs.png')})).rejects.toThrow('工作目录')
     const useApi = () => calls.get('request_skill_sprite_api')!({skill_name:name,spec},ex)
-    ask.mockResolvedValueOnce({answers:[{id:'generate',selected:['保留分镜']}]})
+    ask.mockImplementationOnce(async () => {
+      expect((await state()).notice?.kind).toBe('approval')
+      return {answers:[{id:'generate',selected:['保留分镜']}]}
+    })
     expect(await useApi()).toContain('没有调用')
+    expect((await state()).notice).toBeNull()
     ask.mockRejectedValueOnce(Error('NO_PROVIDER'))
     expect(await useApi()).toContain('未收到')
     ask.mockImplementationOnce(async () => {

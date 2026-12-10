@@ -160,8 +160,10 @@ it('工作提醒跨越休眠，待办处理后收起，只保留最新结果', (
     engine.event({ ...turn, status: 'end' })
     expect(engine.snapshot().notice?.kind).toBe('completed')
     const completed = engine.snapshot().notice!
-    vi.advanceTimersByTime(60 * 60 * 1000)
+    vi.advanceTimersByTime(4999)
     expect(engine.snapshot().notice).toEqual(completed)
+    vi.advanceTimersByTime(1)
+    expect(engine.snapshot().notice).toBeNull()
     engine.event({ ...turn, status: 'start' })
     engine.event({ ...turn, status: 'error' })
     engine.event({ ...turn, status: 'cancel' })
@@ -175,7 +177,8 @@ it('工作提醒跨越休眠，待办处理后收起，只保留最新结果', (
     engine.approval('two', 'a', false)
     expect(engine.snapshot().notice?.kind).toBe('question')
     engine.event({ ...tool, status: 'end' }, 'q2')
-    expect(engine.snapshot().notice?.kind).toBe('failed')
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...turn, status: 'error' })
     engine.dismissResult(completed.id)
     engine.dismissResult(completed.id)
     const failed = engine.snapshot().notice!

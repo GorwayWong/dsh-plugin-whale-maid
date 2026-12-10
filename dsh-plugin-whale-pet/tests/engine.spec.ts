@@ -79,6 +79,105 @@ describe('事件与会话', () => {
   })
 })
 
+it('短工具保持安静，长工具只提示一次，并行工具不会打断正在阅读的进度', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.event({ ...event, toolName: 'bash' }, 'short')
+    vi.advanceTimersByTime(999)
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...event, toolName: 'bash', status: 'end' }, 'short')
+    engine.event({ ...event, toolName: 'web_search' }, 'one')
+    const before = engine.snapshot().revision
+    vi.advanceTimersByTime(1000)
+    const search = engine.snapshot().notice
+    expect(search?.kind).toBe('searching-web')
+    expect(engine.snapshot().revision).toBeGreaterThan(before)
+    engine.event({ ...event, sessionId: 'other', toolName: 'bash' }, 'two')
+    vi.advanceTimersByTime(1000)
+    expect(engine.snapshot().notice).toEqual(search)
+    engine.approval('other', 'request', true)
+    expect(engine.snapshot().notice?.kind).toBe('approval')
+    engine.event({ ...event, sessionId: 'other', eventType: 'turn', status: 'cancel' })
+    expect(engine.snapshot().notice).toEqual(search)
+    vi.advanceTimersByTime(3000)
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...event, toolName: 'web_search' }, 'one')
+    vi.advanceTimersByTime(1000)
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...event, toolName: 'apply_patch' }, 'write')
+    vi.advanceTimersByTime(1000)
+    expect(engine.snapshot().notice?.kind).toBe('writing-file')
+    engine.event({ ...event, toolName: 'apply_patch', status: 'end' }, 'write')
+    expect(engine.snapshot().notice).toBeNull()
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it.each([
+  ['tool', false, 'tool-error', 8000],
+  ['turn', true, 'blocked', 12000],
+  ['turn', false, 'failed', 12000],
+] as const)('%s 的 %s 错误在时限内可读，到期后通知所有窗口', async (eventType, blocked, kind, duration) => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.event({ ...event, eventType })
+    engine.event({ ...event, eventType, status: 'error', blocked })
+    vi.advanceTimersByTime(duration - 1)
+    expect(engine.snapshot().notice?.kind).toBe(kind)
+    const update = engine.wait(engine.snapshot().revision, new AbortController().signal)
+    vi.advanceTimersByTime(1)
+    expect((await update).notice).toBeNull()
+    engine.approval('other', 'request', true)
+    engine.event({ ...event, eventType })
+    engine.event({ ...event, eventType, status: 'error', blocked })
+    vi.advanceTimersByTime(duration)
+    expect(engine.snapshot().notice?.kind).toBe('approval')
+    engine.approval('other', 'request', false)
+    expect(engine.snapshot().notice).toBeNull()
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it('审批解除时跳过已来不及阅读的进度', () => {
+  vi.useFakeTimers()
+  const engine = new Engine(new PackManager(tmpdir()))
+  try {
+    engine.approval('other', 'request', true)
+    engine.event({ ...event, toolName: 'bash' }, 'command')
+    vi.advanceTimersByTime(4999)
+    engine.approval('other', 'request', false)
+    expect(engine.snapshot().notice).toBeNull()
+  } finally {
+    engine.close()
+    vi.useRealTimers()
+  }
+})
+
+it('忽略已取消回合的工具结果，即使同一会话开始了新回合', () => {
+  const engine = new Engine(new PackManager(tmpdir()))
+  const turn = { ...event, eventType: 'turn' as const }
+  const command = { ...event, toolName: 'bash' }
+  try {
+    engine.event(turn)
+    engine.event(command, 'old')
+    engine.event({ ...turn, status: 'cancel' })
+    engine.event(turn)
+    engine.event(command, 'new')
+    engine.event({ ...command, status: 'error' }, 'old')
+    expect(engine.snapshot().notice).toBeNull()
+    engine.event({ ...command, status: 'error' }, 'new')
+    expect(engine.snapshot().notice?.kind).toBe('tool-error')
+  } finally {
+    engine.close()
+  }
+})
+
 it('互动唤醒后重新计时，工作与提醒由宿主继续管理', () => {
   vi.useFakeTimers()
   const engine = new Engine(new PackManager(tmpdir()))
@@ -119,6 +218,7 @@ it.each([
     expect(engine.snapshot()).toMatchObject({ action: 'error', notice: { kind: 'tool-error' } })
     engine.event({ ...event, toolName }, 'next')
     expect(engine.snapshot().action).toBe(action)
+    expect(engine.snapshot().notice).toBeNull()
     engine.event({ ...event, toolName, status: 'end' }, 'next')
     vi.advanceTimersByTime(1200)
     expect(engine.snapshot().action).toBe('thinking')

@@ -75,7 +75,7 @@ interface Context {
         data: {
           id?: string
           reason?: { kind: string }
-          source?: { kind?: string; name?: string }
+          source?: { kind?: string; name?: string; callId?: string }
         }
       },
     ) => void,
@@ -381,7 +381,10 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         return '此客户端无法在当前会话确认。可在设置的「动作工坊」查看接收方并手动生成，或导入 PNG。'
       const session = ex.agent.session.id
       if (asking.has(session)) return '当前会话已有一项生图确认，请先处理。'
+      if (ex.signal?.aborted) return '未收到本次授权，已保留分镜。'
       asking.add(session)
+      const noticeSession = engine.session(session), noticeCall = 'image:' + ex.callId
+      engine.approval(noticeSession, noticeCall, true)
       try {
         const { service, model, host } = target
         const approve = '仅本次使用 API', reject = '保留分镜'
@@ -396,9 +399,12 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         return '已保留分镜，本次没有调用生图 API。'
       } catch {
         return '未收到本次授权。分镜可继续使用，也可在设置的「动作工坊」手动生成或导入。'
-      } finally { asking.delete(session) }
+      } finally {
+        asking.delete(session)
+        engine.approval(noticeSession, noticeCall, false)
+      }
     }
-    const note = (ex: Execution, status: 'start' | 'end' | 'error') => {
+    const note = (ex: Execution, status: 'start' | 'end' | 'error' | 'cancel', questionPending = false) => {
       const skills = new Set(
         [workshopSkill, ...engine.router.bindings.flatMap((v) => v.skills)],
       )
@@ -410,19 +416,24 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         new Set([ex.name]),
         skills,
       )
+      if (questionPending) e.questionPending = true
       engine.event(e, ex.callId)
     }
     ctx.on('tools/execute', async (ex, next) => {
-      try { note(ex, 'start') } catch { /* Animation observers must allow dispatch. */ }
+      try {
+        if (!ex.signal?.aborted) note(ex, 'start')
+      } catch { /* Animation observers must allow dispatch. */ }
       return next()
     })
     ctx.on('tools/result', (ex, r) => {
-      const value = r.value as { exitCode?: number; exit_code?: number } | null
+      if (ex.signal?.aborted) {
+        note(ex, 'cancel')
+        return
+      }
+      const value = r.value as { exitCode?: number; exit_code?: number; pending?: boolean } | null
       const code = value?.exitCode ?? value?.exit_code
-      note(
-        ex,
-        r.isError || (typeof code === 'number' && code !== 0) ? 'error' : 'end',
-      )
+      const failed = r.isError || (typeof code === 'number' && code !== 0)
+      note(ex, failed ? 'error' : 'end', !failed && ex.name === 'ask_user_question' && value?.pending === true)
     })
     ctx.on('session/event', (session, e) => {
       if (e.type === 'approval/asked' || e.type === 'approval/decided') {
@@ -432,6 +443,10 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       }
       if (e.type === 'user/message') {
         const origin = e.data.source
+        if (origin?.kind === 'user-question-reply' && typeof origin.callId === 'string') {
+          engine.answerQuestion(engine.session(session.id), origin.callId)
+          return
+        }
         if (
           origin?.kind === 'skill-invocation' &&
           safeId(origin.name)

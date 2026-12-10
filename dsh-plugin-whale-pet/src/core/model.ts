@@ -14,7 +14,8 @@ export function isPreferences(value: unknown): value is Preferences {
     typeof p.sound === 'boolean'
   )
 }
-export type NoticeKind = 'approval' | 'question' | 'completed' | 'failed' | 'blocked' | 'tool-error'
+export type ActivityNoticeKind = 'searching-web' | 'running-command' | 'writing-file'
+export type NoticeKind = ActivityNoticeKind | 'approval' | 'question' | 'completed' | 'failed' | 'blocked' | 'tool-error'
 export interface WorkNotice {
   id: string
   kind: NoticeKind

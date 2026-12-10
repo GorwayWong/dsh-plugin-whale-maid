@@ -74,7 +74,12 @@ export async function skillVersions(root: string, id: string, inherited?: string
   const candidates = []
   for (const name of await names(dir)) {
     const match = candidateName.exec(name)
-    if (match) candidates.push(await item(match[1], await manifest(dir, name)))
+    if (!match) continue
+    try {
+      candidates.push(await item(match[1], await manifest(dir, name)))
+    } catch {
+      // One unreadable draft must not hide the current version or other drafts.
+    }
   }
   const preset = await repositoryPack(id)
   const repository = preset && {token:'default', pack:preset.pack}
@@ -177,9 +182,13 @@ export async function decideVersion(root: string, id: string, operation: string,
       }
       delete next.base
       await atomic(join(dir, 'pack.json'), JSON.stringify({...next, previous}))
-      if (candidate) await rm(join(dir, name))
     }
-    await collect(dir)
+    try {
+      if (operation === 'apply') await rm(join(dir, name), {force:true})
+      await collect(dir)
+    } catch {
+      console.warn('动画版本操作已完成，暂时无法清理未引用的文件。')
+    }
     return true
   } finally { await release() }
 }

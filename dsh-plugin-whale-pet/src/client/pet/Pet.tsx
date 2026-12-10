@@ -294,6 +294,9 @@ export function ActionPreview({
 }
 
 const messages: Record<WorkNotice['kind'], string> = {
+  'searching-web': '正在搜索网页',
+  'running-command': '正在执行命令',
+  'writing-file': '正在写文件',
   approval: '有操作需要审批',
   question: '请到会话中选择或回复',
   completed: '工作已完成',
@@ -328,7 +331,7 @@ function WorkBubble({
       }}
     >
       {messages[notice.kind]}
-      {(notice.kind !== 'approval' && notice.kind !== 'question') && (
+      {(['completed', 'failed', 'blocked', 'tool-error'].includes(notice.kind)) && (
         <button
           type="button"
           aria-label={failed ? '重试关闭提醒' : '关闭提醒'}

@@ -316,7 +316,10 @@ class WindowsPet : Form {
             return false;
         }
 
-        ReleaseFrames();
+        // Refresh the bitmaps without resetting the playback clock of the same strip.
+        bool sameAnimation = strip == active;
+        if (sameAnimation) DeleteFrames(surfaces);
+        else ReleaseFrames();
         surfaces = next;
         active = strip;
         painted = key;
@@ -324,7 +327,7 @@ class WindowsPet : Form {
         Size = dimensions;
         Clamp();
         Present();
-        if (surfaces.Count > 1) {
+        if (!sameAnimation && surfaces.Count > 1) {
             animation.Interval = Math.Max(1, strip.frameMs);
             animation.Start();
         }
@@ -335,6 +338,9 @@ class WindowsPet : Form {
         if (!prefs.bubbles || notice == null) return Rectangle.Empty;
         string label;
         switch (notice.kind) {
+            case "searching-web": label = "正在搜索网页"; break;
+            case "running-command": label = "正在执行命令"; break;
+            case "writing-file": label = "正在写文件"; break;
             case "approval": label = "有操作需要审批"; break;
             case "question": label = "请到会话中选择或回复"; break;
             case "completed": label = "工作已完成"; break;
@@ -342,7 +348,7 @@ class WindowsPet : Form {
             case "tool-error": label = "工具执行出错"; break;
             default: label = "本轮执行遇到问题"; break;
         }
-        bool dismissible = notice.kind != "approval" && notice.kind != "question";
+        bool dismissible = notice.kind == "completed" || notice.kind == "failed" || notice.kind == "blocked" || notice.kind == "tool-error";
         int width = Math.Min(windowWidth - 2, (int)Math.Ceiling(g.MeasureString(label, SystemFonts.MessageBoxFont).Width) + (dismissible ? 32 : 12));
         var box = new Rectangle((windowWidth-width)/2, 2, width, margin-5);
         g.FillRectangle(Brushes.AliceBlue, box);

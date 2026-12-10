@@ -2,7 +2,7 @@ import { randomBytes, createHmac, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ActionRouter, PetFSM, type PetEvent } from '../core/runtime'
+import { ActionRouter, activityNoticeKind, PetFSM, type PetEvent } from '../core/runtime'
 import {
   isPreferences,
   type Preferences,
@@ -15,6 +15,12 @@ import type { PackManager } from '../core/packs'
 import { assets, digest, skillPackId } from '../forge/forge'
 import { placeholder } from '../forge/placeholders'
 import { PNG } from 'pngjs'
+// Background progress only gets a short window while the call is still relevant.
+const progressDelay = 1000
+const progressDuration = 4000
+const minProgressDisplay = 1000
+const resultDuration = { completed: 5000, failed: 12000, blocked: 12000, 'tool-error': 8000 }
+
 export class Engine {
   readonly router = new ActionRouter()
   readonly fsm = new PetFSM()
@@ -99,25 +105,38 @@ export class Engine {
     return this.cached
   }
   private readonly loadingSkills = new Map<string, string>()
-  private pending: (WorkNotice & { session: string; call: string })[] = []
-  private result?: WorkNotice
+  private pending: (WorkNotice & { session: string; call: string; awaitingReply?: boolean })[] = []
+  private activities: (WorkNotice & { session: string; call: string; showAt: number; expiresAt: number })[] = []
+  private result?: WorkNotice & { session: string; expiresAt: number }
+  private publishedNoticeId?: string
 
   approval(session: string, call: string, pending: boolean) {
     this.updateRequest('approval', session, call, pending)
     this.publish()
+  }
+  answerQuestion(session: string, call: string) {
+    if (this.updateRequest('question', session, call, false)) this.publish()
   }
   private updateRequest(
     kind: 'approval' | 'question',
     session: string,
     call: string,
     open: boolean,
+    awaitingReply = false,
   ) {
     const index = this.pending.findIndex(
       (n) => n.kind === kind && n.session === session && n.call === call,
     )
-    if (open && index < 0)
-      this.pending.push({ id: randomUUID(), kind, session, call })
-    if (!open && index >= 0) this.pending.splice(index, 1)
+    if (open && index < 0) {
+      this.pending.push({ id: randomUUID(), kind, session, call, awaitingReply })
+      return true
+    }
+    if (open && awaitingReply) this.pending[index].awaitingReply = true
+    if (!open && index >= 0) {
+      this.pending.splice(index, 1)
+      return true
+    }
+    return false
   }
   dismissResult(id: string) {
     // A stale click from another window must never dismiss the next result.
@@ -147,8 +166,15 @@ export class Engine {
     this.preferences = value
     this.publish()
   }
+  private currentNotice(now: number) {
+    return this.pending[0] ?? (this.result && now < this.result.expiresAt ? this.result : undefined)
+      ?? this.activities.find(activity =>
+        activity.showAt <= now && now < activity.expiresAt &&
+        (activity.id === this.publishedNoticeId || activity.expiresAt - now >= minProgressDisplay),
+      )
+  }
   snapshot() {
-    const notice = this.pending[0] ?? this.result
+    const notice = this.currentNotice(Date.now())
     return {
       action: this.fsm.action,
       desktopReady: this.desktopReady,
@@ -174,19 +200,31 @@ export class Engine {
   event(e: PetEvent, call = 'turn') {
     const now = Date.now(),
       key = e.sessionId + '/' + call
+    if (e.eventType === 'tool' && e.status !== 'start' && !this.fsm.isRunning(key)) return
+    if (this.result?.session === e.sessionId &&
+        (e.status === 'start' || (e.eventType === 'turn' && e.status === 'cancel')))
+      this.result = undefined
     if (e.eventType === 'turn') {
-      if (e.status !== 'start')
-        this.pending = this.pending.filter((n) => n.session !== e.sessionId)
-      if (e.status === 'end' || e.status === 'error')
-        this.result = {
-          id: randomUUID(),
-          kind: e.status === 'end' ? 'completed' : e.blocked ? 'blocked' : 'failed',
-        }
+      if (e.status !== 'start') {
+        this.pending = this.pending.filter(n => n.session !== e.sessionId || n.awaitingReply)
+        this.activities = this.activities.filter((n) => n.session !== e.sessionId)
+      }
+      if (e.status === 'end' || e.status === 'error') {
+        const kind = e.status === 'end' ? 'completed' : e.blocked ? 'blocked' : 'failed'
+        this.result = { id: randomUUID(), kind, session: e.sessionId, expiresAt: now + resultDuration[kind] }
+      }
     } else {
+      const sameCall = (n: { session: string; call: string }) => n.session === e.sessionId && n.call === call
+      const kind = activityNoticeKind(e.toolName ?? '')
+      if (e.status !== 'start') this.activities = this.activities.filter(n => !sameCall(n))
+      else if (kind && !this.activities.some(sameCall)) {
+        const showAt = now + progressDelay
+        this.activities.push({ id: randomUUID(), kind, session: e.sessionId, call, showAt, expiresAt: showAt + progressDuration })
+      }
       if (e.toolName === 'ask_user_question')
-        this.updateRequest('question', e.sessionId, call, e.status === 'start')
+        this.updateRequest('question', e.sessionId, call, e.status === 'start' || !!e.questionPending, e.questionPending)
       if (e.status === 'error')
-        this.result = { id: randomUUID(), kind: 'tool-error' }
+        this.result = { id: randomUUID(), kind: 'tool-error', session: e.sessionId, expiresAt: now + resultDuration['tool-error'] }
     }
     if (e.status === 'start') {
       this.fsm.dismissToolResult(e.sessionId)
@@ -226,19 +264,27 @@ export class Engine {
     this.arm()
   }
   private publish() {
+    this.publishedNoticeId = this.currentNotice(Date.now())?.id
     this.sequence++
     this.bus.emit('change')
   }
   private arm() {
     clearTimeout(this.timer)
-    const now = Date.now(),
-      deadline = this.fsm.deadline(now)
+    const now = Date.now()
+    let deadline = this.currentNotice(now)?.id === this.publishedNoticeId ? this.fsm.deadline(now) : now
+    for (const activity of this.activities) {
+      if (activity.showAt > now) deadline = Math.min(deadline, activity.showAt)
+      if (activity.expiresAt > now) deadline = Math.min(deadline, activity.expiresAt)
+    }
+    if (this.result) deadline = Math.min(deadline, this.result.expiresAt)
     if (Number.isFinite(deadline))
       this.timer = setTimeout(
         () => {
           const prev = this.fsm.action
-          this.fsm.tick(Date.now())
-          if (prev !== this.fsm.action) this.publish()
+          const now = Date.now()
+          this.fsm.tick(now)
+          if (this.result && now >= this.result.expiresAt) this.result = undefined
+          if (prev !== this.fsm.action || this.currentNotice(now)?.id !== this.publishedNoticeId) this.publish()
           this.arm()
         },
         Math.max(1, deadline - now),
