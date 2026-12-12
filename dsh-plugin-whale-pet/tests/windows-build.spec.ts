@@ -1,8 +1,8 @@
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { windowsExecutable } from '../src/host/windows-build'
+import { compileWindowsPet, windowsExecutable } from '../src/host/windows-build'
 
 const execute = vi.hoisted(() => vi.fn())
 vi.mock('node:child_process', () => ({ execFile: execute }))
@@ -32,6 +32,28 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.unstubAllEnvs()
   await rm(root, {recursive:true, force:true})
+})
+
+it('构建时传给 .NET Framework csc 的路径使用本机绝对路径', async () => {
+  const compiler = join(root, 'csc.exe')
+  await put(compiler, 'fixture')
+  vi.stubEnv('WHALE_PET_CSC', compiler)
+  const target = join(root, 'test.exe')
+  await compileWindowsPet('companion/WindowsPet.cs', target)
+  expect(execute.mock.calls[0][1].slice(-2)).toEqual(['/out:' + target, resolve('companion', 'WindowsPet.cs')])
+})
+
+it('本地开发运行独立副本，重新构建后不会再选中旧版', async () => {
+  const shipped=join(root,'lib','whale-pet-win.exe')
+  await put(join(root,'companion','WindowsPet.cs'),'code')
+  await put(shipped,'first')
+  const first=await windowsExecutable(root)
+  expect(first).not.toBe(shipped)
+  await put(shipped,'second')
+  const second=await windowsExecutable(root)
+  expect(second).not.toBe(first)
+  expect(await readFile(second,'utf8')).toBe('second')
+  expect(execute).not.toHaveBeenCalled()
 })
 
 it('随包程序可直接使用，即使没有源文件或编译器', async () => {

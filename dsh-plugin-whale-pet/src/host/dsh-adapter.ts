@@ -5,6 +5,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { isImageProvider, imageProviders, type ImageDestination } from '../core/image-providers'
 import { ImageCircuit, ImageServiceError } from '../forge/image-service'
+import { stageUpload, UploadError } from '../forge/upload'
 import { loadImageSettings, type ImageCredentialStore } from './image-settings'
 import { newCandidate, skillVersions, versionSheet, decideVersion } from './skill-versions'
 import { Engine } from './engine'
@@ -19,7 +20,7 @@ import {
   skillPackId, importSkillStrip,
   type ImageConfig,
 } from '../forge/forge'
-import { launchWindows } from './windows'
+import { windowsCompanion } from './windows'
 import { macCompanion, startCompanion } from './companion'
 interface Agent {
   session: { id: string; header?: {cwd?:string; createdAt?:number} }
@@ -47,6 +48,7 @@ interface Tool {
   execute: (args: Record<string, unknown>, exec: Execution) => Promise<string>
 }
 interface Context {
+  waterfall?(name:'workspace/session-activity', query:{sessionId:string}, next:()=>Promise<unknown[]>): Promise<unknown>
   get(key: 'credentials'): ImageCredentialStore | undefined
   get<K extends keyof ScanContext>(key: K): ScanContext[K] | undefined
   get(
@@ -69,7 +71,7 @@ interface Context {
   on(
     name: 'session/event',
     fn: (
-      session: { id: string },
+      session: { id: string; header?: { origin?: string; delegationDepth?: number } },
       e: {
         type: string
         data: {
@@ -321,9 +323,10 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
   return ctx.effect(async () => {
     const imageSettings = await loadImageSettings(ctx.get('credentials'))
     const manager = new PackManager(customRoot())
-    await manager.reload()
-    const engine = new Engine(manager)
+    const engine = new Engine(manager, join(customRoot(), '..', 'appearance.json'),
+      async sessionId => ctx.waterfall?.('workspace/session-activity', {sessionId}, async () => []))
     const stopWatch = await PackWatcher(manager, (ids) => engine.refresh(ids))
+    engine.refresh([])
     let stopLocal: (() => Promise<void>) | undefined,
       starting: Promise<void> | undefined
     const enable = () =>
@@ -333,23 +336,20 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         starting = undefined
         throw e
       }))
-    let desktop: ReturnType<typeof launchWindows> | undefined
     // Windows uses inherited pipes. Starting its window needs no HTTP listener.
-    const windowsDesktop = () => {
-      desktop ??= launchWindows(engine, root, () => { desktop = undefined })
-      return desktop.open()
-    }
+    const desktop = windowsCompanion(engine, root)
+    const windowsDesktop = desktop.open
     const macDesktop = process.platform === 'darwin' && !!process.env.DSH_CLIENT_VERSION
     const macWindow = macDesktop ? macCompanion(engine, root) : undefined
     if (macWindow) {
       try {
         await enable()
-        void macWindow.open().catch((err) => console.warn('桌面伙伴使用应用内显示：', err))
+        if (!engine.petClosed) void macWindow.open().catch((err) => console.warn('桌面伙伴使用应用内显示：', err))
       } catch (err) {
         console.warn('桌面伙伴使用应用内显示：', err)
       }
     } else if (process.platform === 'win32' && (process.env.DSH_CLIENT_VERSION || options.companion)) {
-      void windowsDesktop().catch(error => console.warn('桌面伙伴使用应用内显示：',error))
+      if (!engine.petClosed) void windowsDesktop().catch(error => console.warn('桌面伙伴使用应用内显示：',error))
       if (options.companion) await enable()
     } else if (options.companion) await enable()
     let cfg = imageSettings.active()
@@ -445,6 +445,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       }
       if (e.type === 'user/message') {
         const origin = e.data.source
+        engine.firstMessage(engine.session(session.id), origin?.kind)
         if (origin?.kind === 'user-question-reply' && typeof origin.callId === 'string') {
           engine.answerQuestion(engine.session(session.id), origin.callId)
           return
@@ -469,6 +470,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       engine.event({
         sessionId: engine.session(session.id),
         eventType: 'turn',
+        delegated: session.header?.origin === 'subagent' || (session.header?.delegationDepth ?? 0) > 0,
         blocked: k === 'blocked',
         status:
           e.type === 'turn/start'
@@ -666,7 +668,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
                 return await fn(req)
               } catch (err) {
                 return Response.json(
-                  { error: err instanceof ImageServiceError ? err.message : '请求失败，请检查输入、凭据或资源状态。' },
+                  { error: err instanceof ImageServiceError || err instanceof UploadError ? err.message : '请求失败，请检查输入、凭据或资源状态。' },
                   { status: 400 },
                 )
               }
@@ -682,15 +684,12 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
         ),
       )
       route('catalog', 'GET', () => Response.json(engine.catalog()))
-      route('sheet', 'GET', (req) => {
-        const item = engine.artwork(
-          new URL(req.url).searchParams.get('id') ?? '',
-        )
-        return item
-          ? new Response(new Uint8Array(item.bytes), {
-              headers: { 'Content-Type': 'image/png' },
-            })
-          : new Response(null, { status: 404 })
+      route('sheet', 'GET', async req => {
+        const query = new URL(req.url).searchParams
+        const bytes = await engine.sheet(query.get('id') ?? '', query.get('v'))
+        return bytes
+          ? new Response(new Uint8Array(bytes), {headers:{'Content-Type':'image/png'}})
+          : new Response(null, {status:404})
       })
       route('version-sheet', 'GET', async req => {
         const query = new URL(req.url).searchParams, id = query.get('id') ?? ''
@@ -740,6 +739,17 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
           return new Response(null, { status: 415 })
         const a = (await req.json()) as Record<string, unknown>
         switch (a.op) {
+          case 'reset-position':
+            engine.resetPosition()
+            break
+          case 'resolve-mail': {
+            const target = typeof a.token === 'string' ? engine.claimUI(a.token) : a.id
+            if (typeof target !== 'string') return Response.json({ignored:true})
+            if (['settings','workshop','inbox'].includes(target)) return Response.json({panel:target})
+            const key=engine.targetSession(target)
+            const session=engine.resolveSession(target)
+            return Response.json({session, expired:!key},{headers:{'Cache-Control':'no-store'}})
+          }
           case 'wake':
             engine.wake()
             break
@@ -751,7 +761,9 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             engine.dismissResult(a.id)
             break
           case 'preview':
-            engine.preview(String(a.id))
+            return Response.json({message:await engine.tryPlayback(String(a.id))})
+          case 'trial-result':
+            engine.reportTrial(a.id, a.result === 'web' ? 'web' : 'failed')
             break
           case 'forget-image-config':
             if (!isImageProvider(a.provider)) throw Error()
@@ -798,6 +810,13 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             }
             await enable()
             break
+          case 'upload-animation': {
+            const row = (await visibleSkills(s, engine, selected(a.session))).extensions.find(r => r.id === a.id)
+            if (!row) throw new UploadError('当前对话找不到这个 Skill，请重新选择')
+            const candidate = await newCandidate(join(manager.directory, row.id), inheritedPack(row))
+            await stageUpload(manager.directory, row, candidate, a)
+            return Response.json({token: candidate.token})
+          }
           case 'build-api': {
             const offered = a.destination as ImageDestination | undefined
             const confirm = async () => {
@@ -811,16 +830,25 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             return Response.json({ result: await build({skill_name:a.skill_name, spec:a.spec, png_base64:a.png_base64, user_prompt:a.user_prompt, placeholder:a.placeholder}, selected(a.session)) })
           case 'use-default':
           case 'use-user':
+          case 'trial-draft':
           case 'versions':
           case 'apply':
           case 'discard':
           case 'restore': {
             const row = (await visibleSkills(s, engine, selected(a.session))).extensions.find(r => r.id === a.id)
             if (!row) throw Error()
+            if (a.op === 'trial-draft') {
+              const versions = await skillVersions(manager.directory, row.id, inheritedPack(row))
+              const draft = versions.candidates.find(v => v.token === a.token)
+              if (!draft || draft.pack.url !== a.url) throw Error()
+              const revision = new URL(draft.pack.url, 'http://localhost').searchParams.get('revision')!
+              const bytes = await versionSheet(join(manager.directory,row.id),row.id,draft.token,revision)
+              return Response.json({message:await engine.tryPlayback('', {pack:draft.pack,bytes})})
+            }
             if (a.op === 'versions') return Response.json(await skillVersions(manager.directory, row.id, inheritedPack(row)))
             const done = await decideVersion(manager.directory, row.id, a.op, String(a.token), String(a.revision), inheritedPack(row))
             if (done && a.op !== 'discard') {
-              const changed = await manager.reload()
+              const changed = await manager.reload([row.id])
               if (changed.length) engine.refresh(changed)
               if (manager.issues.has(row.id) || !engine.router.skillAction(row.name)) throw Error('动作包加载失败')
             }
@@ -846,7 +874,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
     return async () => {
       for (const detach of presetSkills.values()) detach()
       macWindow?.stop()
-      desktop?.stop()
+      desktop.stop()
       await stopWatch()
       await starting
       await stopLocal?.()

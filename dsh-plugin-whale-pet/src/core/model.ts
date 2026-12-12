@@ -1,17 +1,43 @@
 import actions from '../../assets/actions.json'
-// Give every authored pose 20% more screen time across all players.
+// Generated and bundled actions use the original 20% slowdown.
 export function frameDurationMs(fps: number) {
   return Math.round(1200 / fps)
 }
 
-export type Preferences = { scale: 2 | 3 | 4; bubbles: boolean; sound: boolean }
+export type Preferences = {
+  scale: 2 | 3 | 4
+  bubbles: boolean
+  sound: boolean
+  focus?: boolean
+  quietUntil?: number
+  dock?: 'left' | 'right' | ''
+}
+export interface Mail extends WorkNotice {
+  alias: string
+  at: number
+}
+export interface Inbox {
+  pending: Mail[]
+  recent: Mail[]
+  reset?: string
+  offline?: boolean
+}
+export const quiet = (p:Preferences) => (p.quietUntil ?? 0) > Date.now()
+export function visibleNotice(p:Preferences, notice?:WorkNotice|null) {
+  if (!p.bubbles || quiet(p) || !notice) return
+  return !p.focus || ['approval','question','blocked','failed'].includes(notice.kind) ? notice : undefined
+}
 export function isPreferences(value: unknown): value is Preferences {
   const p = value as Partial<Preferences> | null
   return (
     !!p &&
     (p.scale === 2 || p.scale === 3 || p.scale === 4) &&
     typeof p.bubbles === 'boolean' &&
-    typeof p.sound === 'boolean'
+    typeof p.sound === 'boolean' &&
+    (p.focus === undefined || typeof p.focus === 'boolean') &&
+    (p.dock === undefined || p.dock === '' || p.dock === 'left' || p.dock === 'right') &&
+    (p.quietUntil === undefined || (Number.isSafeInteger(p.quietUntil) && p.quietUntil >= 0 && p.quietUntil <= Date.now()+3600000)) &&
+    Object.keys(p).every(k => ['scale','bubbles','sound','focus','dock','quietUntil'].includes(k))
   )
 }
 export type ActivityNoticeKind = 'searching-web' | 'running-command' | 'writing-file'
@@ -25,6 +51,7 @@ export interface ActionSpec {
   view: string
   frames: number
   fps: number
+  durationsMs?: number[]
   loops: number
   story: string
   bubble: string
@@ -42,13 +69,18 @@ export interface Binding {
 export interface Pack extends ActionSpec {
   url: string
   original?: boolean
-  origin: 'placeholder' | 'codex' | 'api'
+  origin: 'placeholder' | 'codex' | 'api' | 'upload'
 }
 export type RenderPack = Pick<
   Pack,
-  'id' | 'frames' | 'fps' | 'loops' | 'url' | 'bubble' | 'origin' | 'original'
+  'id' | 'frames' | 'fps' | 'durationsMs' | 'loops' | 'url' | 'bubble' | 'origin' | 'original'
 >
 export const builtins: ActionSpec[] = actions
+export const mailActions = [
+  {id:'wait_approval',bubble:'等待审批'},
+  {id:'wait_reply',bubble:'等待回复'},
+].map(action=>({...action,frames:4,fps:4,loops:1,origin:'codex' as const,original:true,
+  url:'plugins/dsh-plugin-whale-pet/assets/'+action.id+'-original-v2.png'}))
 export const safeId = (v: unknown): v is string =>
   typeof v === 'string' &&
   /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/.test(v) &&
@@ -69,16 +101,24 @@ export function checkBinding(input: unknown): Binding {
     skills: [...new Set(b.skills)],
   }
 }
-export function checkSpec(input: unknown): ActionSpec {
+export const uploadLimits = { frames: 48, fps: 30, width: 8192, pixels: 6 * 1024 * 1024, bytes: 8 * 1024 * 1024 }
+export function uploadSide(frames: number) {
+  return Math.floor(Math.min(1024, uploadLimits.width / frames, Math.sqrt(uploadLimits.pixels / frames)))
+}
+export function checkSpec(input: unknown, uploaded = false): ActionSpec {
   const a = input as ActionSpec
   if (
     !a ||
     !safeId(a.id) ||
     !['front', 'side'].includes(a.view) ||
-    ![4, 6].includes(a.frames) ||
+    (uploaded
+      ? !Number.isInteger(a.frames) || a.frames < 2 || a.frames > uploadLimits.frames ||
+        !Array.isArray(a.durationsMs) || a.durationsMs.length !== a.frames ||
+        !a.durationsMs.every(ms => Number.isInteger(ms) && ms >= 33 && ms <= 10000)
+      : ![4, 6].includes(a.frames)) ||
     !Number.isInteger(a.fps) ||
-    a.fps < 2 ||
-    a.fps > 8 ||
+    a.fps < (uploaded ? 1 : 2) ||
+    a.fps > (uploaded ? uploadLimits.fps : 8) ||
     ![0, 1, 2].includes(a.loops) ||
     typeof a.story !== 'string' ||
     !a.story.trim() ||
@@ -92,6 +132,7 @@ export function checkSpec(input: unknown): ActionSpec {
     view: a.view,
     frames: a.frames,
     fps: a.fps,
+    ...(uploaded && { durationsMs: a.durationsMs }),
     loops: a.loops,
     story: a.story,
     bubble: a.bubble,

@@ -1,12 +1,15 @@
 import { compileWindowsPet } from '../src/host/windows-build'
-import { execFileSync } from 'node:child_process'
+import { compileMacPet } from '../companion/mac-binary.mjs'
 import { build } from 'esbuild'
 import { copyFile, mkdir, readFile, writeFile, chmod } from 'node:fs/promises'
-import { builtins } from '../src/core/model'
+import { builtins, mailActions } from '../src/core/model'
+import { mailStrip } from './mail-actions'
 import { PNG } from 'pngjs'
 import { interactionClip, playbackUrl } from '../src/client/artwork'
 import originals from '../assets/original/manifest.json'
 await mkdir('lib/assets', { recursive: true })
+for(const action of mailActions)
+  await writeFile('lib/assets/'+action.url.split('/').pop(),mailStrip(action.id,await readFile('assets/original/'+action.id+'.png')))
 await copyFile('assets/skill-forge/painting.png', 'lib/assets/skill-paint.png')
 for (const [id, entry] of Object.entries(originals)) {
   const original = 'assets/original/' + id + '.png'
@@ -41,9 +44,7 @@ await build({
 })
 await chmod('lib/forge.mjs', 0o755)
 if (process.platform === 'darwin') {
-  execFileSync('xcrun', ['clang', '-fobjc-arc', '-O2', '-arch', 'arm64', '-arch', 'x86_64',
-    '-mmacosx-version-min=12.0', '-framework', 'Cocoa', '-framework', 'WebKit',
-    '-framework', 'CoreGraphics', 'companion/mac.m', '-o', 'lib/whale-pet-mac'], { stdio: 'inherit' })
+  await compileMacPet('companion/mac.m', 'lib/whale-pet-mac')
 }
 
 if (process.platform === 'win32')
@@ -76,6 +77,6 @@ await writeFile(
   '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>桌面伙伴动作图鉴</title><style>' +
     css +
     '</style><div id="gallery"></div><script type="application/json" id="catalog">' +
-    JSON.stringify(catalog).replaceAll('<', '\\u003c') +
+    JSON.stringify([...catalog,...mailActions.map(m=>({...m,url:'assets/'+m.url.split('/').pop()}))]).replaceAll('<', '\\u003c') +
     '</script><script src="gallery.js"></script></html>',
 )

@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-whale-pet",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "鲸鱼娘像素桌面伙伴与动效工坊",
   "exports": {
@@ -16,6 +16,7 @@
   },
   "files": [
     "lib",
+    "!lib/win32/",
     "lib/assets",
     "assets",
     "skills/whale-pet-skill-forge",

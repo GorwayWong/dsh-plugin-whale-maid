@@ -177,7 +177,7 @@ export async function forgeAction(a: ActionSpec, config: ImageConfig = {}) {
   checkSpec(a)
   const ref = join(anchors, 'ref_' + a.view + '.png'),
     master = join(anchors, 'whale_pixel_master.png')
-  const brief = await readFile(join(root, 'skills/whale-pet-skill-forge/SKILL.md'), 'utf8')
+  const brief = (await readFile(join(root, 'skills/whale-pet-skill-forge/SKILL.md'), 'utf8')).replace(/\r\n/g, '\n')
   const template = /```text\n([\s\S]*?)\n```/.exec(brief)?.[1]
   const character = brief.match(/## 冻结的角色提示词（逐字参考）\s+([\s\S]*?)\n\n来源：/)?.[1]
   if (!template || !character) throw Error('缺少角色或动作条提示词')
@@ -194,6 +194,11 @@ export async function forgeAction(a: ActionSpec, config: ImageConfig = {}) {
   return providerImage(provider, key, config.model || imageProviders[provider].model, [ref, master], prompt, networkDeadline(config.signal))
 }
 export async function atomic(path: string, data: Buffer | string) {
+  // A player can hold the old file open on Windows. Reuse identical content.
+  if (process.platform === 'win32' && /-[a-f0-9]{64}\.(png|jpg|json)$/.test(path)) {
+    const existing = await readFile(path).catch(() => undefined)
+    if (existing?.equals(Buffer.from(data))) return
+  }
   const tmp = path + '.' + randomUUID() + '.tmp'
   try {
     await writeFile(tmp, data)
@@ -227,19 +232,19 @@ export async function acquirePackLock(dir: string) {
 export async function writePack(
   dir: string,
   spec: ActionSpec,
-  img: PNG,
+  img: PNG | Buffer,
   origin: Pack['origin'],
   binding?: Binding,
   original?: Buffer,
   source?: Buffer,
   candidate?: Candidate,
 ) {
-  checkSpec(spec)
+  checkSpec(spec, origin === 'upload')
   if (binding) checkBinding(binding)
   await mkdir(dir, { recursive: true })
   const release = await acquirePackLock(dir)
   try {
-    const png = PNG.sync.write(img),
+    const png = Buffer.isBuffer(img) ? img : PNG.sync.write(img),
       bind = JSON.stringify(binding)
     const originalHash = original && digest(original)
     const sourceHash = source && digest(source)

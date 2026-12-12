@@ -1,5 +1,23 @@
 # DSH 插件契约
 
+## 0.2 信箱、跳转与原生窗口
+
+本次在 DSH 0.3.0-rc.1 的隔离 Web profile 验证了插件加载、右键操作和会话导航。下面的早期勘测记录保留了旧版本的兼容背景。
+
+| 来源 | 在插件中的使用 |
+|---|---|
+| [DSH Host 插件文档](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/preset/agent-preset/skills/dsh-doc/references/host-plugin.md) 与 [官方客户端示例](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/preset/agent-preset/skills/dsh-doc/templates/decoration/client.js) | 延续 Host effect、Owner Fetch 路由和客户端 slot 注册。 |
+| [Workspace 服务](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-workspace/README.zh.md) 与 [Subagent 客户端源码](https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/client/ui-subagent/src/client/index.ts) | 注入 uiWorkspace，在 DSH 客户端用 openSession 选择已知会话。没有注册或改写系统协议。 |
+| [CodingPet](https://github.com/leesta24/coding-pet)、[nudoo/codex-pets](https://github.com/nudoo/codex-pets)、[DSH 大肥鱼](https://github.com/PC2005-cloud/dsh-pet) | 参考多会话返回、边缘收纳、分级休息交互，沿用本项目原有宿主通信和绘制方式。 |
+
+同一请求由会话、类型和调用标识去重。独立窗口只接收随机请求编号、会话代号、类型、时间和显示状态。原始会话 ID 只在 Host 内短暂保留，用于 Owner 客户端按请求编号即时解析。处理后旧编号失效，最近结果仅保留五项。桌宠不接收审批内容，不代替用户作决定。
+
+Windows 从随包程序复制到版本缓存后运行，以免占用本地构建目标。原生侧通过管道发送导航请求，Host 生成一次性令牌，连接中的 DSH 客户端在 15 秒内认领并定位。网页内点击可直接解析。窗口能否抢到前台由系统决定，纯 CLI 没有可切换的 UI。
+
+**macOS 仅代码审计。** 检查了 AppKit 菜单到 WKWebView 的映射、拖放完成消息、可用屏幕坐标、令牌路径、SSE 帧、透明命中区和全屏避让。未编译或启动 macOS 窗口。真机仍需检查不同缩放的副屏拖放、Spaces、菜单弹出时的窗口焦点和 VoiceOver。没有以 Windows 结果替代这些验证。
+
+**验证边界。** 两个隔离测试会话通过模拟审批事件填充，点击第二项再点击第一项时，DSH 分别请求了匹配的会话 ID。未调用线上模型或执行真实审批。Windows 使用隔离桌面运行 WindowsMenuSmoke，验证菜单轮次、大小、信箱第二项、贴边与休息。多屏热拔插和独占全屏切换仍需真实设备验证。
+
 勘测版本为本地只读参考仓库 HEAD `841f76d3c51966375ebed9b25512ebce4ac02079`，包版本 `0.2.3-alpha.3`。稀疏检出缺少的文件使用该提交的完整源代码包复核。以下路径均相对此提交。
 
 |能力|源码与符号|插件接法|
@@ -64,3 +82,9 @@ DSH 的 `assistant/message` 包含模型输出。同一回合也可能包含中�
 | Gate 5 | 全量 Vitest、类型检查、Oxlint、双端构建、`npm pack --dry-run` 与仓库文本检查 | 4 个测试文件、17 个用例全部通过。打包清单含宿主、浏览器端、13 张带内容版本的静态精灵图、桌面伙伴和工坊 Skill。 |
 
 正式素材由 Codex 内置生图完成。兼容 API 代码使用模拟服务核对两张输入 PNG、请求参数和解码；本次没有发送付费 Images Edit 请求。网页与独立桌面伙伴在 macOS 实测。上表的外部 DSH 实测使用隔离 profile，没有修改用户日常使用的插件配置。
+
+## 会话完成与试播
+
+- 按会话处理首条 user/message 的 source.kind。schedule 的工作动作照常显示，隐藏进度和成功气泡。header.origin 为 subagent 或 delegationDepth 大于零时不记录单独的成功。审批、提问和最终失败不走延迟确认。
+- 收到 completed 后等 1500 毫秒，再用 workspace/session-activity 查询 job 和 subagent。存在活动时放弃本次成功，等待新的回合结束。老版本宿主没有该接口或查询报错时只依据本地事件。只在宿主内使用会话原始标识。
+- preview 与 trial-draft 每次分配独立标识。网页画布绘制或桌面窗口提交首帧后返回结果，3 秒内未收到确认则提示重试。回执仅确认首帧，不保证整段播完。候选动画仅在试播期加入内存图集，保留上传的逐帧时长。

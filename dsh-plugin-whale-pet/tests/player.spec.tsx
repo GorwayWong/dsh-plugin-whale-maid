@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
-import { Player } from '../src/client/pet/Pet'
+import { Pet, Player } from '../src/client/pet/Pet'
 import { builtins } from '../src/core/model'
 import originals from '../assets/original/manifest.json'
 import { prepareWebSearch } from '../src/client/pet/search-web'
@@ -49,6 +49,15 @@ it('播放器将 8 FPS 分镜的每帧延长到 150ms，隐藏页面暂停，单
     document.dispatchEvent(new Event('visibilitychange'))
     await vi.advanceTimersByTimeAsync(3000)
     expect(draw).toHaveBeenCalledTimes(6)
+    draw.mockClear()
+    await act(() => root.render(<Player pack={{...pack, origin:'upload', frames:2,
+      durationsMs:[70,210], loops:0}} scale={2} />))
+    await vi.advanceTimersByTimeAsync(69)
+    expect(draw).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(210)
+    expect(draw).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(draw).toHaveBeenCalledTimes(3)
   } finally {
     await act(() => root.unmount())
     vi.restoreAllMocks()
@@ -191,4 +200,68 @@ it('循环动作只为每个不同姿势读取一次点击区域', async () => {
     await act(() => root.unmount())
     vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals()
   }
+})
+
+it('holds the previous canvas until a visible frame and ignores superseded image callbacks', async()=>{
+  Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
+  const ctx={clearRect:vi.fn(),drawImage:vi.fn()}
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
+  const images: {onload:()=>void;onerror:()=>void}[]=[]
+  vi.stubGlobal('Image',class {
+    onload!:()=>void
+    onerror!:()=>void
+    set src(_:string){images.push(this)}
+  })
+  const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(false)
+  const root=createRoot(document.createElement('div'))
+  const failed=vi.fn(), ready=vi.fn(), done=vi.fn()
+  const render=(url:string)=>act(()=>root.render(<Player scale={2} pack={{...builtins[0],url,origin:'upload'}}
+    onFrameReady={ready} onFailure={failed} onComplete={done}/>))
+  try {
+    await render('one')
+    images[0].onload()
+    await render('two')
+    const stale=images[1].onload
+    await render('three')
+    stale()
+    hidden.mockReturnValue(true)
+    images[2].onload()
+    expect(ctx.clearRect).toHaveBeenCalledTimes(1)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(ready).toHaveBeenCalledTimes(2)
+    await render('four')
+    images[3].onerror()
+    expect(failed).toHaveBeenCalledOnce()
+    expect(done).not.toHaveBeenCalled()
+  } finally {await act(()=>root.unmount());vi.restoreAllMocks();vi.unstubAllGlobals()}
+})
+
+it('a failed upload falls back to idle without confirming that frame as a successful trial',async()=>{
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const ctx={clearRect:vi.fn(),drawImage:vi.fn(),getImageData:()=>({data:new Uint8ClampedArray(16384)})}
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(()=>ctx as unknown as CanvasRenderingContext2D)
+  vi.spyOn(document,'hidden','get').mockReturnValue(false)
+  vi.stubGlobal('Image',class {
+    onload?:()=>void
+    onerror?:()=>void
+    complete=false
+    naturalWidth=64
+    set src(url:string){
+      this.complete=true
+      if(url==='bad.png') this.onerror?.()
+      else this.onload?.()
+    }
+  })
+  const root=createRoot(document.createElement('div'))
+  const report=vi.fn()
+  const packs=['idle','custom_plugin:demo'].map((id,i)=>({
+    ...builtins[0],id,url:i?'bad.png':'idle.png',origin:'upload' as const,
+  }))
+  try {
+    await act(()=>root.render(<Pet action={packs[1].id} packs={packs} reportTrial={report} trial="request"
+      onWake={()=>{}} onClose={async()=>{}} onDismiss={async()=>{}}/>))
+    expect(report).toHaveBeenCalledExactlyOnceWith('request',true)
+    expect(ctx.drawImage).toHaveBeenCalled()
+  } finally {await act(()=>root.unmount());vi.restoreAllMocks();vi.unstubAllGlobals()}
 })

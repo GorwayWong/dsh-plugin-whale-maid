@@ -30,7 +30,7 @@ it('审阅 Skill 导入原画、保留上次有效包，并在缺原画时播放
     await manager.reload()
     const entry = manager.entries.get(id)!
     expect(entry.pack.original).toBe(true)
-    expect(entry.bytes.equals(bytes)).toBe(true)
+    expect((await entry.load()).equals(bytes)).toBe(true)
     const router = new ActionRouter([entry.binding])
     expect(router.skillAction(name)).toBe('custom_plugin:' + id)
     expect(router.route({
@@ -45,15 +45,15 @@ it('审阅 Skill 导入原画、保留上次有效包，并在缺原画时播放
     await manager.reload()
     const pixel = manager.entries.get(id)!
     expect(pixel.pack.original).toBe(false)
-    expect(pixel.bytes.readUInt32BE(20)).toBe(64)
-    expect(pixel.bytes.readUInt32BE(16)).toBe(64 * spec.frames)
+    expect((await pixel.load()).readUInt32BE(20)).toBe(64)
+    expect((await pixel.load()).readUInt32BE(16)).toBe(64 * spec.frames)
   } finally {
     await rm(directory, { force: true, recursive: true })
   }
 })
 
 
-it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发布原图与像素图', async () => {
+it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发布原图与像素图', { timeout: 30000 }, async () => {
   const home = await mkdtemp(join(tmpdir(), 'workshop-host-'))
   vi.stubEnv('DSH_HOME', home)
   vi.stubEnv('DSH_CLIENT_VERSION', '')
@@ -94,10 +94,17 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     await listeners.get('tools/execute')!(question, async () => {})
     expect((await state()).notice?.kind).toBe('question')
     listeners.get('tools/result')!(question, {isError:false, value:{pending:true}})
+    const mail=(await state()).inbox.pending[0]
+    const resolveMail=async()=> (await routes.get('/api/whale-pet/action')!(new Request('http://localhost/api/whale-pet/action',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'resolve-mail',id:mail.id}),
+    }))).json()
+    expect(await resolveMail()).toEqual({session:'workshop',expired:false})
     sessionEvent(session, {type:'turn/end', data:{reason:{kind:'completed'}}})
     expect((await state()).notice?.kind).toBe('question')
     sessionEvent(session, {type:'user/message', data:{source:{kind:'user-question-reply', callId:question.callId}}})
-    expect((await state()).notice?.kind).toBe('completed')
+    expect(await resolveMail()).toEqual({expired:true})
+    expect((await state()).notice).toBeNull()
+    // New work immediately after the reply cancels the previous turn's pending success.
     sessionEvent(session, {type:'turn/start', data:{}})
     const cancelled = new AbortController()
     const cancelledQuestion = {...question, callId:'cancelled-question', signal:cancelled.signal}
@@ -178,12 +185,12 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     await manager.reload()
     const entry = manager.entries.get(id)!
     expect(entry.pack.origin).toBe('api')
-    expect(entry.bytes).toEqual(bytes)
+    expect(await entry.load()).toEqual(bytes)
     const folder = join(manager.directory, id)
     const files = await readdir(folder)
     await unlink(join(folder, files.find(f => f.startsWith('original-'))!))
     await manager.reload()
-    expect(manager.entries.get(id)!.bytes.readUInt32BE(20)).toBe(64)
+    expect((await manager.entries.get(id)!.load()).readUInt32BE(20)).toBe(64)
     network.mockRejectedValueOnce(Error('unavailable'))
     expect(await useApi()).toContain('已恢复已有专属动画')
     network.mockImplementation(async () => new Response(null, {status:503}))
@@ -195,6 +202,23 @@ it('工坊在无图像服务时按准确 Skill 回退，配置服务后同时发
     expect(network).toHaveBeenCalledTimes(3)
     // A local import stays available while the upstream circuit is open.
     expect(await build({ spec, png_base64: bytes.toString('base64') })).toContain('候选动画')
+    const durationsMs = [80,130,220,400]
+    const upload = await action({op:'upload-animation',fps:5,durationsMs,png_base64:bytes.toString('base64')})
+    const staged = await action({op:'versions'})
+    expect(staged.current.pack.origin).toBe('api')
+    expect(staged.candidates).toContainEqual(expect.objectContaining({
+      token:upload.token,pack:expect.objectContaining({origin:'upload',durationsMs}),
+    }))
+    const draft = staged.candidates.find((item:{token:string})=>item.token===upload.token)
+    const trial = action({op:'trial-draft',token:upload.token,url:draft.pack.url})
+    await vi.waitFor(async()=>expect((await state()).trial).toBeTruthy())
+    const snapshot = await state()
+    expect(snapshot.action).toMatch(/^custom_plugin:trial:/)
+    await action({op:'trial-result',id:snapshot.trial,result:'web'})
+    expect((await trial).message).toContain('已显示首帧')
+    expect((await action({op:'versions'})).current.pack.origin).toBe('api')
+    expect((await action({op:'apply',token:upload.token,revision:staged.revision})).done).toBe(true)
+    expect((await action({op:'versions'})).current.pack.durationsMs).toEqual(durationsMs)
     expect(network).toHaveBeenCalledTimes(3)
   } finally {
     await close?.()

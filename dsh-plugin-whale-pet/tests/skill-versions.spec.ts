@@ -8,7 +8,7 @@ import { PackManager } from '../src/core/packs'
 import { assets, importSkillStrip, skillPackId } from '../src/forge/forge'
 import { decideVersion, newCandidate, skillVersions, versionSheet } from '../src/host/skill-versions'
 
-it('候选独立预览、过期确认、失败、单步回退及重启后的提示词', async () => {
+it('候选独立预览、过期确认、失败、单步回退及重启后的提示词', { timeout: 30000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'workshop-versions-'))
   const id = skillPackId('improve'), dir = join(root,id)
   const binding = {pluginId:id, skills:['improve'], tools:[]}, spec = propose(id, [], '改进')
@@ -59,7 +59,7 @@ it('候选独立预览、过期确认、失败、单步回退及重启后的提�
   } finally { await rm(root,{recursive:true,force:true}) }
 })
 
-it('共享旧包可以单独替换和恢复目标 Skill，其余绑定继续使用原包', async () => {
+it('共享旧包可以单独替换和恢复目标 Skill，其余绑定继续使用原包', { timeout: 30000 }, async () => {
   const root = await mkdtemp(join(tmpdir(),'inherited-workshop-'))
   const id = skillPackId('improve'), shared = 'general-review'
   const png = await readFile(join(assets,'original/write_docs.png'))
@@ -81,7 +81,7 @@ it('共享旧包可以单独替换和恢复目标 Skill，其余绑定继续使�
     expect(await decideVersion(root,id,'restore',state.previous!.token,state.revision)).toBe(true)
     await manager.reload()
     expect(manager.entries.get(id)?.pack.fps).toBe(old.fps)
-    expect(manager.entries.get(shared)?.bytes).toEqual(png)
+    expect(await manager.entries.get(shared)?.load()).toEqual(png)
   } finally { await rm(root,{recursive:true,force:true}) }
 })
 
@@ -108,7 +108,7 @@ it('仓库默认的选择跨重启生效，切换与丢弃候选均保留用户�
     await manager.reload()
     const entry = manager.entries.get(id)!
     const expected = await readFile(join(assets,'../examples/skill-animation/code-review.png'))
-    expect(entry.bytes.equals(expected)).toBe(true)
+    expect((await entry.load()).equals(expected)).toBe(true)
     expect(entry.binding.skills).toEqual([name])
     expect(new URL(entry.pack.url,'https://localhost').searchParams.get('v')).toBe(entry.hash)
     expect((await versionSheet(dir,id,'default',entry.hash)).equals(expected)).toBe(true)

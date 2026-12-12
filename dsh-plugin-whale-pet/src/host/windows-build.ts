@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rename, rm, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const binary = 'whale-pet-win.exe'
@@ -25,7 +25,7 @@ export async function compileWindowsPet(source: string, output: string) {
     if (!await hasFile(compiler)) continue
     try {
       await promisify(execFile)(compiler, ['/nologo', '/target:winexe', '/platform:anycpu', '/optimize+', '/codepage:65001',
-        '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', '/out:' + output, source],
+        '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', '/out:' + resolve(output), resolve(source)],
       { windowsHide: true })
       return
     } catch (error) { lastError = error }
@@ -35,10 +35,11 @@ export async function compileWindowsPet(source: string, output: string) {
 
 export async function windowsExecutable(root: string) {
   const shipped = join(root, 'lib', binary)
-  if (await hasFile(shipped)) return shipped
-
   const source = join(root, 'companion', 'WindowsPet.cs')
-  const hash = createHash('sha256').update(await readFile(source)).digest('hex').slice(0, 24)
+  const bundled = await hasFile(shipped)
+  if (bundled && !await hasFile(source)) return shipped
+  // Launch a versioned copy so a running desktop never locks the build target.
+  const hash = createHash('sha256').update(await readFile(bundled ? shipped : source)).digest('hex').slice(0, 24)
   const { LOCALAPPDATA, DSH_HOME } = process.env
   const local = LOCALAPPDATA && isAbsolute(LOCALAPPDATA) ? LOCALAPPDATA : join(homedir(), 'AppData', 'Local')
   const profile = DSH_HOME && isAbsolute(DSH_HOME) ? DSH_HOME : join(homedir(), '.dsh')
@@ -57,7 +58,8 @@ export async function windowsExecutable(root: string) {
     } catch (error) { lastError = error; continue }
     try {
       const output = join(staging, binary), target = join(cache, binary)
-      await compileWindowsPet(source, output)
+      if (bundled) await copyFile(shipped, output)
+      else await compileWindowsPet(source, output)
       try { await rename(output, target) } catch (error) {
         // A concurrent Host may already be running the published executable.
         if (!await hasFile(target)) { lastError = error; continue }
@@ -65,5 +67,6 @@ export async function windowsExecutable(root: string) {
       return target
     } finally { await rm(staging, { recursive: true, force: true }) }
   }
+  if (bundled) return shipped
   throw new Error('无法写入 Windows 桌面伙伴缓存目录。', { cause: lastError })
 }

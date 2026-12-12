@@ -18,7 +18,13 @@ export const settingsStyle = `
 .whale-settings h3 { font-size:17px; color:var(--ink) }
 .whale-settings p,.whale-settings small,.whale-settings figcaption { color:var(--muted) }
 .whale-settings small { font-size:13px }
-.whale-settings nav { display:flex; gap:clamp(12px,4%,32px); margin:16px 0 22px; border-bottom:1px solid var(--line) }
+.whale-settings nav { display:flex; flex-wrap:wrap; gap:4px clamp(12px,4%,32px); margin:16px 0 22px; border-bottom:1px solid var(--line) }
+dialog.whale-sheet::backdrop { background:#15284952 }
+dialog.whale-sheet .whale-settings { border:0; margin:0; padding:24px }
+dialog.whale-sheet > button { position:absolute; right:20px; top:20px; z-index:1; width:32px; height:32px; border:0; border-radius:50%; font-size:20px; cursor:pointer; background:#e6f0fb; color:#23416b }
+.whale-settings .wp-stack label.wp-row { width:100%; padding:12px; cursor:pointer; border:1px solid var(--line); border-radius:10px }
+.whale-settings .wp-stack label.wp-row:has(input:checked) { background:var(--wash); border-color:var(--sea) }
+.whale-settings .wp-stack input[type=radio] { width:18px; height:18px; accent-color:var(--sea) }
 .whale-settings button,.whale-settings input,.whale-settings select,.whale-settings textarea { font:inherit; color:inherit }
 .whale-settings button,.whale-settings select,.whale-settings input:not([type=checkbox]),.whale-settings textarea {
   max-width:100%; min-width:0; border-radius:7px; border:1px solid var(--line); background:var(--panel); padding:7px 12px
@@ -42,6 +48,11 @@ export const settingsStyle = `
 .whale-settings .wp-row { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:11px 0; border-bottom:1px solid var(--line) }
 .whale-settings input[type=checkbox] { accent-color:var(--sea); width:19px; height:19px; cursor:pointer }
 .whale-settings details { margin-top:14px }
+.whale-settings .wp-upload { padding:12px 14px; border:1px solid var(--line); border-radius:10px; margin-bottom:16px }
+.whale-settings .wp-upload input[type=number] { width:5em; padding:5px 8px }
+.whale-settings .wp-upload .wp-stage { width:100% }
+.whale-settings .wp-upload .wp-water { min-height:200px }
+.whale-settings .wp-upload [role=alert] { color:var(--ink); border-left:3px solid #d98931; padding-left:10px }
 .whale-settings summary { font-weight:600; color:var(--sea) }
 .whale-settings details[open]>summary { margin-bottom:10px }
 .whale-settings .wp-actions,.whale-settings .wp-refs { display:flex; flex-wrap:wrap; align-items:center; gap:10px }

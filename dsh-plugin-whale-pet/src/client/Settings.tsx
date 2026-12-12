@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { VersionReview } from './VersionReview'
+import { AnimationUpload } from './AnimationUpload'
 import { ActionPreview, petSizes, prefs, setPrefs } from './pet/Pet'
+import { Mailbox, Signal, emptyInbox, type Navigate } from './pet/Mailbox'
+import { quiet, type Inbox } from '../core/model'
 import { imageProviders, type ImageDestination, type ImageProvider } from '../core/image-providers'
 import { settingsStyle } from './settings-style'
 import { workshopSkill } from '../core/model'
@@ -19,26 +22,21 @@ type Extension = {
   built: boolean
   tools: string[]
 }
-function encodePng(file: File): Promise<string> {
-  if (file.size > 8 * 1024 * 1024) throw Error('PNG 超过 8 MiB')
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).split(',')[1])
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(file)
-  })
-}
-export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?: boolean }) {
+export function Settings({ call, macDesktop = false, inbox=emptyInbox, navigate, initial }: {
+  call: Call; macDesktop?: boolean; inbox?:Inbox; navigate?:Navigate; initial?:string
+}) {
   const [packs, setPacks] = useState<Pack[]>([]),
     [id, select] = useState('idle'),
     [p, update] = useState(prefs)
   const [rows, setRows] = useState<Extension[]>([]),
     [row, setRow] = useState<Extension>(),
-    [spec, setSpec] = useState<ActionSpec>(),
-    [file, setFile] = useState<File>()
+    [spec, setSpec] = useState<ActionSpec>()
+  const [uploaded, setUploaded] = useState<string>()
   const [sessions, setSessions] = useState<string[]>([]), [session, setSession] = useState('')
   const [dialogNames,setDialogNames] = useState(new Map<string,string>())
-  const [page, setPage] = useState<'桌面伙伴外观' | '动作工坊' | '生图 API'>('桌面伙伴外观')
+  const pages=['桌面伙伴外观','陪伴与提醒','鲸鱼信箱','动作工坊','生图 API'] as const
+  const [page, setPage] = useState<typeof pages[number]>(initial==='workshop'?'动作工坊':initial==='inbox'?'鲸鱼信箱':'桌面伙伴外观')
+  const [demo,setDemo]=useState(false)
   const [showRefs, setShowRefs] = useState(false)
   const [scanState, setScanState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [selectedId, setSelectedId] = useState('')
@@ -66,7 +64,7 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
   useEffect(() => {
     const ctrl = new AbortController()
     void call('catalog', undefined, ctrl.signal).then(list => {
-      if (!ctrl.signal.aborted) setPacks(list)
+      if (!ctrl.signal.aborted) setPacks(list.filter((entry:Pack) => !entry.id.startsWith('custom_plugin:trial:')))
     }).catch(() => { if (!ctrl.signal.aborted) status('无法读取动作图鉴，请重新加载。') })
     return () => ctrl.abort()
   }, [call, version])
@@ -122,6 +120,11 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
       status('已复制，可粘贴到 DSH 对话中')
     } catch { status(invocation(skill)) }
   }
+  async function preview(id?:string) {
+    status('正在等待鲸鱼显示第一帧…')
+    const result = await call('action', {op:'preview',id})
+    return result.message ?? '未收到试播确认'
+  }
   async function run(fn: () => Promise<void | string>) {
     setBusy(true)
     status('处理中…')
@@ -141,17 +144,28 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
     setPrefs(value)
     update(value)
   }
-  function clearDraft() { setOffer(undefined); setRow(undefined); setSpec(undefined); setFile(undefined) }
+  function clearDraft() { setOffer(undefined); setRow(undefined); setSpec(undefined); setUploaded(undefined) }
   return (
     <section className="whale-settings">
       <style>{settingsStyle}</style>
       <h2>鲸鱼娘桌面伙伴</h2>
       <nav aria-label="桌面伙伴设置">
-        {(['桌面伙伴外观', '动作工坊', '生图 API'] as const).map(name =>
+        {pages.map(name =>
           <button key={name} aria-pressed={name === page} onClick={() => {
             setOffer(undefined); setPage(name); setReturnToWorkshop(false); if (!busy) status('')
-          }}>{name}</button>)}
+          }}>{name}{name==='鲸鱼信箱' && inbox.pending.length>0?' · '+inbox.pending.length:''}</button>)}
       </nav>
+      {page==='鲸鱼信箱' && navigate && <Mailbox inbox={inbox} navigate={navigate}/>}
+      {page==='陪伴与提醒' && <div className="wp-stack">
+        <h3>什么时候叫我</h3>
+        {([['focus','专注模式','只提示审批、回复和最终失败或受阻。'],['all','日常陪伴','显示进度、结果和待处理事项。'],['off','只看角色','不显示气泡和信封，仍可从鲸鱼信箱查看。']] as const).map(([mode,label,help])=>
+          <label key={mode} className="wp-row"><span>{label}<br/><small>{help}</small></span>
+            <input type="radio" name="whale-mode" checked={(!p.bubbles?'off':p.focus?'focus':'all')===mode}
+              onChange={()=>changePrefs({bubbles:mode!=='off',focus:mode==='focus'})}/></label>)}
+        <button onClick={()=>changePrefs({quietUntil:quiet(p)?0:Date.now()+1800000})}>{quiet(p)?'结束休息':'安静 30 分钟'}</button>
+        <small>休息期间暂停气泡、角标与音效，结束时恢复原设置。</small>
+        <button onClick={()=>changePrefs({dock:p.dock?'':'right'})}>{p.dock?'恢复显示':'收在屏幕右侧'}</button>
+      </div>}
       {page === '桌面伙伴外观' && <>
         <div className="wp-stage">
           <div className="wp-water">
@@ -163,7 +177,7 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
               {packs.map(v => <option key={v.id} value={v.id}>{v.bubble}</option>)}
             </select>
             <button disabled={busy || !pack} className="wp-primary"
-              onClick={() => run(async () => { await call('action', { op: 'preview', id:pack?.id }); return '已在桌面伙伴播放' })}>在桌面伙伴播放</button>
+              onClick={() => run(() => preview(pack?.id))}>在桌面伙伴播放</button>
           </div>
         </div>
         <div className="wp-group">
@@ -181,6 +195,16 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
             </label>)}
         </div>
         <div className="wp-group">
+          <p>点人物摸头，拖到屏幕边缘收起。点信封查看等你处理的会话。内置动作无需生图账户。</p>
+          <button onClick={()=>{setDemo(!demo);if(!demo)select('wait_approval')}}>{demo?'收起演示':'体验一次提醒'}</button>
+          {demo && <div className="wp-row" role="status"><Signal approval/>模拟审批 · 不会操作真实会话
+            <button onClick={()=>setDemo(false)}>模拟处理</button></div>}
+          <button disabled={busy} onClick={()=>run(async()=>{
+            changePrefs({dock:''})
+            await call('action',{op:'reset-position'})
+            const result=await call('action',{op:macDesktop?'reopen-mac-pet':'companion'})
+            return result?.status==='fullscreen'?'已移回主屏，退出全屏后显示。':'已显示并移回主屏'
+          })}>显示并移回主屏</button>
           <button disabled={busy} onClick={() => run(async () => {
             if (macDesktop) {
               const result = await call('action', { op: 'reopen-mac-pet' })
@@ -211,17 +235,25 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
                 <button disabled={busy} onClick={() => run(async () => {
                   setOffer(undefined)
                   const draft = await call('action', { op: 'propose', session, id: selected.id })
-                  setRow(selected); setCreative(''); setChangeAppearance(false); setFile(undefined); setSpec(draft); return ''
+                  setRow(selected); setCreative(''); setChangeAppearance(false); setSpec(draft); return ''
                 })}>手动制作</button>
 
                 {selected.existingAction && <button disabled={busy} onClick={() => run(async () => {
-                  await call('action', { op:'preview', id:selected.existingAction }); return '已在桌面伙伴播放'
+                  return preview(selected.existingAction)
                 })}>播放已有动作</button>}
               </div>
             </>}
         </div>
-        {scanState === 'ready' && selected && <VersionReview key={[session, selected.id, version].join('/')}
-          call={call} session={session} id={selected.id} changed={message => {status(message ?? ''); bump(n => n + 1)}} />}
+        {scanState === 'ready' && selected && <>
+          <AnimationUpload key={selected.id} busy={busy} submit={data=>run(async ()=>{
+            const result = await call('action', {op:'upload-animation',session,id:selected.id,...data})
+            setUploaded(result.token)
+            bump(n=>n+1)
+            return '已上传，请在「待保存的新动画」中确认。'
+          })}/>
+          <VersionReview key={[session, selected.id, version].join('/')} preferred={uploaded}
+            call={call} session={session} id={selected.id} changed={message => {setUploaded(undefined); status(message ?? ''); bump(n => n + 1)}} />
+        </>}
         {scanState === 'ready' && spec && row && selected?.id === row.id && (
           <fieldset><legend>{row.name} 的动作</legend>
             <div className="wp-stack">
@@ -243,15 +275,6 @@ export function Settings({ call, macDesktop = false }: { call: Call; macDesktop?
                 if (!c.configured || !c.destination) return '请检查生图配置后重试'
                 setOffer(c.destination); return ''
               })}>使用备用生图 API…</button> : <button onClick={openConfig}>配置生图 API</button>}
-              <label className="wp-field">从本地导入透明 PNG
-                <small>单行 {spec.frames} 格，每格 64–1024 像素正方形，最大 8 MiB。</small>
-                <input type="file" accept="image/png" key={row.id} onChange={e => setFile(e.target.files?.[0])} />
-              </label>
-              <button disabled={busy || !file} onClick={() => run(async () => {
-                if (!file) return
-                await call('action', { op:'build', session, spec, skill_name:row.name, user_prompt:creative || undefined, png_base64:await encodePng(file) })
-                bump(n => n + 1); return '候选动画已导入，请预览后选择。'
-              })}>导入动作条</button>
             </div>
           </fieldset>)}
         <details><summary>在 DSH 对话中制作</summary>

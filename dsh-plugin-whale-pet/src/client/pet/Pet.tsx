@@ -3,10 +3,12 @@ import React, {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
-import { frameDurationMs, type Pack, type WorkNotice } from '../../core/model'
+import { frameDurationMs, isPreferences, quiet, visibleNotice, type Inbox, type Pack, type WorkNotice } from '../../core/model'
+import { emptyInbox, Mailbox, Signal, Tail, type Navigate } from './Mailbox'
 import { artworkUrl, interactionClip, playbackUrl } from '../artwork'
 
 import type { Preferences } from '../../core/model'
@@ -15,8 +17,8 @@ export const petSizes = [
   { scale: 3, label: '标准 · 3×' },
   { scale: 4, label: '大 · 4×' },
 ] as const
-export type PetMenuChoice = 'bubbles' | 'sound' | 'close' | `scale-${Preferences['scale']}`
-const defaultPrefs: Preferences = { scale: 3, bubbles: true, sound: false }
+export type PetMenuChoice = 'bubbles' | 'focus' | 'quiet' | 'dock' | 'inbox' | 'settings' | 'workshop' | 'sound' | 'close' | `scale-${Preferences['scale']}`
+const defaultPrefs: Preferences = { scale: 3, bubbles: true, sound: false, focus:true }
 export function stored<T>(key: string, fallback: T): T {
   try {
     return (
@@ -33,10 +35,10 @@ export function remember(key: string, value: unknown) {
     /* Storage may be unavailable in an embedded page. */
   }
 }
-export const prefs = (): Preferences => ({
-  ...defaultPrefs,
-  ...stored('preferences', {}),
-})
+export const prefs = (): Preferences => {
+  const value=stored('preferences',defaultPrefs)
+  return isPreferences(value)?value:defaultPrefs
+}
 export function setPrefs(p: Preferences, remote = false) {
   if (remote && JSON.stringify(prefs()) === JSON.stringify(p)) return
   remember('preferences', p)
@@ -84,6 +86,7 @@ export function Player({
   onComplete,
   warmPacks,
   onFrameReady,
+  onFailure,
   ...events
 }: {
   pack: Pack
@@ -91,6 +94,7 @@ export function Player({
   hit?: boolean
   playback?: number
   onComplete?: () => void
+  onFailure?: () => void
   onFrameReady?: () => void
   warmPacks?: Pack[]
 } & React.CanvasHTMLAttributes<HTMLCanvasElement>) {
@@ -104,7 +108,7 @@ export function Player({
     const cache = warm.current
     const urls = new Set<string>()
     for (const p of warmPacks ?? []) {
-      if (!['idle', 'interact_pet', 'interact_drag'].includes(p.id)) continue
+      if (!['idle', 'interact_pet', 'interact_drag','wait_approval','wait_reply'].includes(p.id)) continue
       const url = playbackUrl(artworkUrl(p.id, p.url))
       urls.add(url)
       if (cache.has(url)) continue
@@ -135,8 +139,13 @@ export function Player({
           { duration: 960, iterations: Infinity, easing: 'ease-in-out' },
         )
       : wrapper.current?.animate?.(
-          [{ transform: 'translateY(-3px)' }, { transform: 'translateY(0)' }],
-          { duration: 110, easing: 'ease-out' },
+          [
+            { transform: 'translateY(0)' },
+            { transform: 'translateY(4px)', offset: 0.28 },
+            { transform: 'translateY(-2px)', offset: 0.62 },
+            { transform: 'translateY(0)' },
+          ],
+          { duration: 210, easing: 'ease-out' },
         )
     return () => movement?.cancel()
   }, [held])
@@ -152,6 +161,8 @@ export function Player({
     const url = playbackUrl(source)
     const cached = warm.current.get(url)
     const img = cached ?? new Image()
+    // The hit mask reads canvas pixels. Explicit CORS keeps the custom scheme readable.
+    if (!cached && url.startsWith('whale-art:')) img.crossOrigin = 'anonymous'
     const clip = interactionClip(source)
     const hitPaths = new Map<number, string>()
     function draw() {
@@ -160,6 +171,11 @@ export function Player({
       if (pack.loops && frame >= pack.loops * pack.frames) {
         onComplete?.()
         return
+      }
+      // Keep the previous bitmap until the new image can actually be drawn.
+      if (frame === 0) {
+        canvas.width = original ? img.naturalWidth / (clip?.count ?? pack.frames) : 64
+        canvas.height = original ? img.naturalHeight : 64
       }
       const w = canvas.width
       const h = canvas.height
@@ -200,22 +216,30 @@ export function Player({
         !clip?.hold &&
         (!pack.loops || frame < pack.loops * pack.frames || onComplete)
       )
-        timer = setTimeout(draw, frameDurationMs(pack.fps))
+        timer = setTimeout(draw, pack.durationsMs?.[index] ?? frameDurationMs(pack.fps))
     }
-    const loaded = () => {
+    const fail = () => {
       if (dead) return
-      canvas.width = original ? img.naturalWidth / (clip?.count ?? pack.frames) : 64
-      canvas.height = original ? img.naturalHeight : 64
+      dead = true
+      clearTimeout(timeout)
+      if (cached) warm.current.delete(url)
+      onFailure?.()
+    }
+    const timeout = setTimeout(fail, 2500)
+    const loaded = () => {
+      if (dead || ready) return
+      clearTimeout(timeout)
       ready = true
       draw()
     }
-    img.onerror = () => onComplete?.()
+    img.onerror = fail
     img.onload = loaded
     if (cached && img.complete && img.naturalWidth) loaded()
     else if (!cached || img.complete) img.src = url
     document.addEventListener('visibilitychange', draw)
     return () => {
       dead = true
+      clearTimeout(timeout)
       clearTimeout(timer)
       img.onerror = img.onload = null
       document.removeEventListener('visibilitychange', draw)
@@ -226,6 +250,7 @@ export function Player({
     pack.id,
     pack.frames,
     pack.fps,
+    pack.durationsMs,
     pack.loops,
     hit,
     held,
@@ -233,6 +258,7 @@ export function Player({
     playback,
     onComplete,
     onFrameReady,
+    onFailure,
   ])
   return (
     <div
@@ -252,6 +278,8 @@ export function Player({
         style={{
           width: size,
           height: size,
+          transform: held ? 'rotate(var(--whale-tilt,0deg))' : undefined,
+          transition: 'transform 120ms ease-out',
           imageRendering: original ? 'auto' : 'pixelated',
           display: 'block',
           pointerEvents: 'none',
@@ -295,6 +323,7 @@ export function ActionPreview({
     <Player
       pack={resting && idle ? idle : pack}
       scale={scale}
+      onFailure={!resting ? finish : undefined}
       onComplete={pack.id === 'interact_pet' && !resting ? finish : undefined}
     />
   )
@@ -422,7 +451,7 @@ function PetMenu({ point, pref, choose, dismiss, closeFailed }: {
   }, [sizeMenu])
   const width = 168, sizeWidth = 120
   const left = Math.max(0, Math.min(point.x, innerWidth - width - 6))
-  const top = Math.max(0, Math.min(point.y, innerHeight - 154))
+  const top = Math.max(0, Math.min(point.y, innerHeight - 348))
   const right = left + width
   const rightSpace = innerWidth - right
   const sizeLeft = rightSpace >= sizeWidth || rightSpace > left
@@ -454,10 +483,16 @@ function PetMenu({ point, pref, choose, dismiss, closeFailed }: {
           }}>
           <span aria-hidden="true" />调整大小<span aria-hidden="true">›</span>
         </button>
-        <button role="menuitemcheckbox" aria-checked={pref.bubbles} onClick={() => choose('bubbles')}><span aria-hidden="true">{pref.bubbles && '✓'}</span>工作提醒气泡</button>
+      <button role="menuitem" onClick={()=>choose('inbox')}><span>✉</span>鲸鱼信箱</button>
+      <button role="menuitem" onClick={()=>choose('quiet')}><span>☾</span>{quiet(pref)?'结束休息':'安静 30 分钟'}</button>
+      <button role="menuitem" onClick={()=>choose('dock')}><span>↔</span>{pref.dock?'恢复显示':'贴边收起'}</button>
+      <button role="menuitemcheckbox" aria-checked={!!pref.focus && pref.bubbles} onClick={()=>choose('focus')}><span>{pref.focus && pref.bubbles && '✓'}</span>专注模式</button>
+      <button role="menuitemcheckbox" aria-checked={pref.bubbles} onClick={() => choose('bubbles')}><span aria-hidden="true">{pref.bubbles && '✓'}</span>工作提醒气泡</button>
         <button role="menuitemcheckbox" aria-checked={pref.sound} onClick={() => choose('sound')}><span aria-hidden="true">{pref.sound && '✓'}</span>互动音效</button>
         <hr/>
-        <button role="menuitem" onClick={() => choose('close')}><span aria-hidden="true">×</span>{closeFailed ? '重试关闭桌面伙伴' : '关闭桌面伙伴'}</button>
+      <button role="menuitem" onClick={()=>choose('workshop')}><span>✧</span>动作工坊</button>
+      <button role="menuitem" onClick={()=>choose('settings')}><span>⚙</span>桌宠设置</button>
+      <button role="menuitem" onClick={() => choose('close')}><span aria-hidden="true">×</span>{closeFailed ? '重试关闭桌面伙伴' : '关闭桌面伙伴'}</button>
       </div>
       {sizeMenu && <div ref={sizes} id={sizeMenuId} className="whale-context-menu" role="menu" aria-label="调整大小"
         style={{ left: sizeLeft, top, width: sizeWidth }}
@@ -482,7 +517,9 @@ export function Pet({
   packs,
   action,
   desktop = false,
-  notice,
+  trial, reportTrial,
+  notice:rawNotice,
+  inbox=emptyInbox, navigate, onDock, onDrop,
   onDismiss,
   onWake,
   onClose,
@@ -490,7 +527,13 @@ export function Pet({
 }: {
   packs: Pack[]
   action: string
+  trial?:string
+  reportTrial?:(id:string, failed:boolean)=>void
   notice?: WorkNotice | null
+  inbox?:Inbox
+  navigate?:Navigate
+  onDock?:(side:string,reset:boolean)=>void
+  onDrop?:()=>Promise<string>
   onDismiss: (id: string) => Promise<void>
   onClose: () => Promise<void>
   onWake: () => void
@@ -508,8 +551,48 @@ export function Pet({
       y: window.innerHeight - 220,
     }),
   )
+  const [open,setOpen]=useState(false)
+  const closeMail=useCallback(()=>setOpen(false),[])
+  const [,redraw]=useState(0)
+  useEffect(()=>{
+    const resize=()=>redraw(n=>n+1)
+    window.addEventListener('resize',resize)
+    return ()=>window.removeEventListener('resize',resize)
+  },[])
+  const reset=useRef(stored('last-reset',''))
+  useEffect(()=>{
+    const restore=!!inbox.reset && reset.current!==inbox.reset
+    if(restore){
+      reset.current=inbox.reset!
+      remember('last-reset',inbox.reset)
+      const p={x:innerWidth-64*pref.scale-32,y:innerHeight-64*pref.scale-40}
+      setPos(p)
+      remember('position',p)
+      if(pref.dock) setPrefs({...pref,dock:''})
+    }
+    onDock?.(restore?'':pref.dock||'',restore)
+  },[inbox.reset,pref.dock,onDock])
+  const side=pref.dock
+  const resting=quiet(pref)
+  useEffect(()=>{
+    if (!pref.quietUntil) return
+    const t=setTimeout(()=>redraw(n=>n+1),Math.max(0,pref.quietUntil-Date.now())+5)
+    return ()=>clearTimeout(t)
+  },[pref.quietUntil])
+  const count=inbox.pending.length
+  const signal=!!count && pref.bubbles && !resting
+  const first=signal?inbox.pending[0]:undefined
+  const [pose,setPose]=useState('')
+  const finishPose=useCallback(()=>setPose(''),[])
+  useEffect(()=>{
+    if(!first || side || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {setPose('');return}
+    setPose(first.kind==='approval'?'wait_approval':'wait_reply')
+    replay(n=>n+1)
+  },[first?.id,side])
+  const notice=signal?undefined:visibleNotice(pref,rawNotice)
   const gesture = useRef<
     | {
+        lastX: number
         pointer: number
         x: number
         y: number
@@ -519,6 +602,7 @@ export function Pet({
       }
     | undefined
   >(undefined)
+  const tilt = useRef<HTMLDivElement>(null)
   const lastPosition = useRef(pos)
   const dismissMenu = useCallback(() => setMenu(undefined), [])
   const endInteraction = useCallback(() => setInteraction(''), [])
@@ -527,6 +611,7 @@ export function Pet({
       onWake()
       if (!desktop) remember('position', lastPosition.current)
     }
+    tilt.current?.style.removeProperty('--whale-tilt')
     gesture.current = undefined
     endInteraction()
   }, [desktop, endInteraction, onWake])
@@ -546,29 +631,55 @@ export function Pet({
       return
     }
     const current = prefs()
-    if (item === 'bubbles' || item === 'sound') {
+    if(item==='inbox') setOpen(true)
+    else if(item==='settings'||item==='workshop') void navigate?.(item).catch(console.warn)
+    else if(item==='quiet') setPrefs({...current,quietUntil:quiet(current)?0:Date.now()+1800000})
+    else if(item==='focus') setPrefs({...current,focus:!current.focus||!current.bubbles,bubbles:true})
+    else if(item==='dock') setPrefs({...current,dock:current.dock?'':(!desktop && pos.x+32*current.scale<innerWidth/2?'left':'right')})
+    else if (item === 'bubbles' || item === 'sound') {
       setPrefs({...current, [item]:!current[item]})
     } else {
       const size = petSizes.find(({scale}) => item === `scale-${scale}`)
       if (size && size.scale !== current.scale) setPrefs({ ...current, scale: size.scale })
     }
   }
-  const pack = packs.find((p) => p.id === (interaction || action)) ?? packs[0]
+  const wanted = packs.find(p => p.id === (interaction || pose || action)) ?? packs.find(p=>p.id===action)
+  const attempt = useMemo(() => Symbol('playback'),[wanted?.url,trial,playback])
+  const [broken,setBroken] = useState<typeof attempt>()
+  const pack = (broken !== attempt && wanted) || packs.find(p => p.id === 'idle') || packs[0]
+  const playingTrial = !interaction && !pose && !side && !resting && wanted?.id === action && trial
+  const ready = useCallback(() => {
+    if (playingTrial && broken !== attempt) reportTrial?.(playingTrial,false)
+  },[playingTrial,broken,attempt,reportTrial])
+  const failed = useCallback(() => {
+    if (playingTrial && broken !== attempt) reportTrial?.(playingTrial,true)
+    if (interaction) endInteraction()
+    else if (pose) finishPose()
+    else setBroken(attempt)
+  },[playingTrial,broken,attempt,reportTrial,interaction,pose,endInteraction,finishPose])
   if (!pack) return null
   const clamp = (x: number, max: number) =>
     Math.max(0, Math.min(x, max - 64 * pref.scale))
+  const left=side?(side==='left'?0:innerWidth-42):desktop?0:clamp(pos.x,innerWidth)
+  const top=desktop?20:clamp(pos.y,innerHeight)
+  const approval=inbox.pending[0]?.kind==='approval'
+  const snap=interaction==='interact_drag' && !desktop && (left<=16 || innerWidth-left-64*pref.scale<=16)
+  const context=(e:React.MouseEvent)=>{
+    e.preventDefault()
+    if(desktop && window.whale?.menu) void window.whale.menu(pref).then(item=>{if(item)choose(item)}).catch(console.warn)
+    else setMenu({x:e.clientX,y:e.clientY})
+  }
   function pet() {
     onWake()
     setInteraction('interact_pet')
-    if (pref.sound) beep()
+    if (pref.sound && !resting) beep()
     replay((v) => v + 1)
   }
   return (
-    <div
+    <div ref={tilt}
       style={{
         position: 'fixed',
-        left: desktop ? 0 : clamp(pos.x, innerWidth),
-        top: desktop ? 20 : clamp(pos.y, innerHeight),
+        left,top,
         zIndex: 2147482000,
         pointerEvents: 'none',
         userSelect: 'none',
@@ -576,7 +687,28 @@ export function Pet({
         font: '13px system-ui',
       }}
     >
-      {pref.bubbles && notice && (
+      <style>{`
+      .whale-signal,.whale-tail{pointer-events:auto;cursor:pointer;background:#e7f5ff;color:#213960;border:1px solid #92b6df;border-radius:14px;box-shadow:0 2px 8px #15255324;padding:2px;display:flex;align-items:center;justify-content:center;font:600 12px system-ui}
+      .whale-signal{position:absolute;z-index:2;white-space:nowrap;height:24px;box-sizing:border-box;gap:3px;padding:0 6px;background:#f4f9ff;border:1px solid #7fa2cf}
+      .whale-signal[data-point]::after{content:"";position:absolute;left:calc(50% - 4px);bottom:-5px;width:7px;height:7px;transform:rotate(45deg);border:solid #7fa2cf;border-width:0 1px 1px 0;background:#f4f9ff}
+      .whale-signal[data-point="up"]::after{top:-5px;transform:rotate(225deg)}
+      .whale-signal svg,.whale-tail svg{pointer-events:none}
+      @media(prefers-reduced-motion:reduce){.whale-signal svg{animation:none!important}}
+      `}</style>
+      {snap && <div style={{position:'absolute',top:0,left:0,width:'100%',textAlign:'center',background:'#dbeeff',borderRadius:8}}>松手贴边收起</div>}
+      {signal&&!snap&&<button className="whale-signal" aria-live="polite" aria-label={'鲸鱼信箱，'+count+' 件等你'}
+        title={count+' 件等你 · 查看鲸鱼信箱'} onClick={()=>setOpen(true)}
+        data-point={side?undefined:!desktop&&top<24?'up':'down'}
+        style={{top:side?46:desktop?-20:top<24?Math.min(64*pref.scale-4,innerHeight-top-24):-24,
+          left:side?(side==='left'?0:42):32*pref.scale,transform:side?(side==='left'?'none':'translateX(-100%)'):'translateX(-50%)'}}>
+        <Signal approval={approval} size={16}/>
+        {side?(count>9?'9+':count):count>1?count+' 件等你':approval?'待审批':'待回复'}
+      </button>}
+      {open && navigate && <Mailbox inbox={inbox} navigate={navigate} close={closeMail}
+        position={{position:'fixed',zIndex:4,width:'min(288px, 100vw)',maxHeight:'min(360px, 95vh)',
+          left:Math.max(0,Math.min(innerWidth-292,left)),top:Math.max(0,Math.min(innerHeight-365,top))}}/>}
+      {side?<button className="whale-tail" aria-label="恢复显示" onClick={()=>choose('dock')} onContextMenu={context}><Tail/></button>:<>
+      {notice && !snap && (
         <WorkBubble
           key={notice.id}
           notice={notice}
@@ -590,22 +722,20 @@ export function Pet({
         hit
         warmPacks={packs}
         playback={playback}
-        onComplete={interaction === 'interact_pet' ? endInteraction : undefined}
+        onFrameReady={ready}
+        onFailure={failed}
+        onComplete={interaction === 'interact_pet' ? endInteraction : !interaction && pose ? finishPose : undefined}
         tabIndex={0}
         role="button"
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !gesture.current) pet()
         }}
-        onContextMenu={(e) => {
-          e.preventDefault()
-          if (desktop && window.whale?.menu) {
-            void window.whale.menu(pref).then(item => { if (item) choose(item) }).catch(console.warn)
-          } else setMenu({x:e.clientX, y:e.clientY})
-        }}
+        onContextMenu={context}
         onPointerDown={(e) => {
           if (e.button !== 0 || gesture.current) return
           setMenu(undefined)
           gesture.current = {
+            lastX: e.screenX,
             pointer: e.pointerId,
             x: e.screenX,
             y: e.screenY,
@@ -626,6 +756,11 @@ export function Pet({
             g.drag = true
             setInteraction('interact_drag')
           }
+          if (!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            const angle = Math.max(-5, Math.min(5, (e.screenX - g.lastX) * 0.35))
+            tilt.current?.style.setProperty('--whale-tilt', angle + 'deg')
+          }
+          g.lastX = e.screenX
           if (desktop) {
             onMove?.(dx, dy)
             g.x = e.screenX
@@ -642,7 +777,17 @@ export function Pet({
         onPointerUp={(e) => {
           const g = gesture.current
           if (!g || g.pointer !== e.pointerId) return
-          if (g.drag) cancelGesture()
+          if (g.drag) {
+            cancelGesture()
+            if(desktop) void onDrop?.().then(edge=>{
+              if(edge==='left'||edge==='right') setPrefs({...prefs(),dock:edge})
+            }).catch(console.warn)
+            else {
+              const x=lastPosition.current.x
+              if(x<=16 || innerWidth-x-64*pref.scale<=16)
+                setPrefs({...prefs(),dock:x<=16?'left':'right'})
+            }
+          }
           else {
             gesture.current = undefined
             pet()
@@ -655,6 +800,7 @@ export function Pet({
           if (gesture.current?.pointer === e.pointerId) cancelGesture()
         }}
       />
+      </>}
       {menu && <PetMenu key={`${menu.x},${menu.y}`} point={menu} pref={pref} choose={choose} dismiss={dismissMenu} closeFailed={closeFailed} />}
     </div>
   )

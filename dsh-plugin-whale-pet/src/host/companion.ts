@@ -1,3 +1,4 @@
+import { macExecutable } from '../../companion/mac-binary.mjs'
 import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { createInterface } from 'node:readline'
@@ -11,15 +12,21 @@ import { isPreferences } from '../core/model'
 import type { Engine } from './engine'
 export function macCompanion(engine: Engine, root: string) {
   let active: { ready: Promise<void>; stop: () => void } | undefined
+  let binary: Promise<string> | undefined
   let disposed = false
   return {
     async open() {
+      if (disposed) throw Error('桌面伙伴插件已关闭')
+      const file = await (binary ??= macExecutable(root).catch(error => {
+        binary = undefined
+        throw error
+      }))
       if (disposed) throw Error('桌面伙伴插件已关闭')
       if (active) {
         await active.ready
         return 'already-open'
       }
-      const child = spawn(join(root, 'lib/whale-pet-mac'), ['--host-pid=' + process.pid], {
+      const child = spawn(file, ['--host-pid=' + process.pid], {
         stdio: ['ignore', 'pipe', 'inherit'],
       })
       const lines = createInterface({ input: child.stdout })
@@ -52,10 +59,9 @@ export function macCompanion(engine: Engine, root: string) {
     },
   }
 }
-export async function startCompanion(engine: Engine, launchWindows?: () => Promise<string>) {
-  const token = randomBytes(32).toString('hex')
+export function companionServer(engine: Engine, token: string, launchWindows?: () => Promise<string>) {
   let streams = 0
-  const server = createServer((req, res) => {
+  return createServer((req, res) => {
     const auth = Buffer.from(req.headers.authorization ?? ''),
       expected = Buffer.from('Bearer ' + token)
     const prefix = '/native/' + token + '/'
@@ -73,14 +79,16 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
       void launchWindows().then(() => res.writeHead(204).end(), () => res.writeHead(503).end())
       return
     }
+    const assetPath = native ? path : req.url?.slice(1)
+    if (req.method === 'GET' && assetPath?.startsWith('custom-sheet?')) {
+      const query = new URLSearchParams(assetPath.slice('custom-sheet?'.length))
+      void engine.sheet(query.get('id') ?? '', query.get('v')).then(bytes => {
+        if (!bytes) { res.writeHead(404).end(); return }
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' }).end(bytes)
+      })
+      return
+    }
     if (native && req.method === 'GET' && path !== 'events') {
-      if (path.startsWith('custom-sheet?')) {
-        const query = new URLSearchParams(path.slice('custom-sheet?'.length))
-        const item = engine.artwork(query.get('id') ?? '')
-        if (!item || item.hash !== query.get('v')) { res.writeHead(404).end(); return }
-        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' }).end(item.bytes)
-        return
-      }
       const files: Record<string, [string, string]> = {
         'index.html': ['companion/native.html', 'text/html; charset=utf-8'],
         'native.js': ['companion/native.js', 'text/javascript'],
@@ -105,6 +113,10 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
       return
     }
     const route = native ? '/' + path : req.url
+    if (req.method === 'POST' && route?.startsWith('/navigate/')) {
+      res.writeHead(engine.requestUI(route.slice('/navigate/'.length)) ? 204 : 409).end()
+      return
+    }
     if (req.method === 'POST' && route === '/preferences') {
       let body = ''
       req.on('data', (chunk) => {
@@ -128,6 +140,12 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
       res.writeHead(204).end()
       return
     }
+    if (req.method === 'POST' && route?.startsWith('/trial/')) {
+      const [, , id, result] = route.split('/')
+      engine.reportTrial(id, result)
+      res.writeHead(204).end()
+      return
+    }
     if (req.method === 'POST' && route === '/wake') {
       engine.wake()
       res.writeHead(204).end()
@@ -146,11 +164,17 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-store',
     })
-    let last = -1
+    let last = -1, blocked = false, dirty = false
+    const drain = () => {
+      blocked = false
+      if (dirty) send()
+    }
     const send = () => {
+      if (blocked) { dirty = true; return }
+      dirty = false
       const include = last !== engine.catalogRevision
       last = engine.catalogRevision
-      res.write(
+      blocked = !res.write(
         'data: ' +
           JSON.stringify({
             ...engine.snapshot(),
@@ -158,9 +182,7 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
               ? engine.catalog().map((p) => ({
                   ...p,
                   url: p.id.startsWith('custom_plugin:')
-                    ? native ? 'custom-sheet?' + p.url.split('?')[1] : 'data:image/png;base64,' +
-                      engine.artwork(p.id.slice(14))
-                        ?.bytes.toString('base64')
+                    ? 'custom-sheet?' + p.url.split('?')[1]
                     : p.url,
                 }))
               : undefined,
@@ -171,11 +193,17 @@ export async function startCompanion(engine: Engine, launchWindows?: () => Promi
     if (++streams === 1) engine.setCompanionConnected(true)
     send()
     engine.bus.on('change', send)
+    res.on('drain', drain)
     res.once('close', () => {
       engine.bus.off('change', send)
+      res.off('drain', drain)
       if (--streams === 0) engine.setCompanionConnected(false)
     })
   })
+}
+export async function startCompanion(engine: Engine, launchWindows?: () => Promise<string>) {
+  const token = randomBytes(32).toString('hex')
+  const server = companionServer(engine, token, launchWindows)
   await new Promise<void>((ok, fail) => {
     server.once('error', fail)
     server.listen(0, '127.0.0.1', ok)

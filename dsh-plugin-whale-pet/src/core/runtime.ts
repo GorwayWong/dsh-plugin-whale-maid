@@ -5,6 +5,7 @@ export type PetEvent = {
   sessionId: string
   eventType: 'turn' | 'tool'
   status: 'start' | 'end' | 'error' | 'cancel'
+  delegated?: boolean
   blocked?: boolean
   questionPending?: boolean
   pluginId?: string
@@ -159,6 +160,7 @@ export class PetFSM {
     source?: 'skill' | 'tool-result' | 'preview',
   ) {
     this.touched = now
+    if (source === 'preview') this.changed = -Infinity
     this.active.set(key, {
       action,
       priority: priority(action, source),
@@ -185,6 +187,11 @@ export class PetFSM {
     else if (entry) entry.expires = Math.min(entry.expires, now + 800)
     this.touched = now
     return this.tick(now)
+  }
+  stopPreview(now:number) {
+    this.active.delete('preview')
+    if (this.currentKey === 'preview') this.changed = -Infinity
+    this.tick(now)
   }
   dismissToolResult(session: string) {
     const key = session + '/turn/tool-result'

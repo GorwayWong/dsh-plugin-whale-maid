@@ -8,8 +8,11 @@ import { playbackUrl, interactionClip } from '../src/client/artwork'
 import originals from '../assets/original/manifest.json'
 
 it('冻结校准后的角色、原画、像素包和播放节奏', () => {
-  for (const [file, hash] of Object.entries(frozen))
-    expect(digest(readFileSync(join(root, file))), file).toBe(hash)
+  for (const [file, hash] of Object.entries(frozen)) {
+    const bytes = readFileSync(join(root, file))
+    // Git may check out text as CRLF on Windows. Binary sprites stay byte-exact.
+    expect(digest(/\.(json|md|txt)$/.test(file) ? Buffer.from(bytes.toString('utf8').replace(/\r\n/g, '\n')) : bytes), file).toBe(hash)
+  }
   expect(builtins.map(p => frameDurationMs(p.fps))).toEqual(
     [300, 600, 240, 171, 200, 150, 200, 171, 200, 150, 150, 150, 150],
   )

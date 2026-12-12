@@ -1,0 +1,66 @@
+name: Build Whale Pet for Windows and macOS
+on: workflow_dispatch
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: dsh-plugin-whale-pet
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - name: Check hidden window frame cache and docking
+        shell: pwsh
+        run: |
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /optimize+ /main:WindowsFramesSmoke /codepage:65001 /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /out:frames.exe companion\WindowsPet.cs tests\WindowsFramesSmoke.cs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\frames.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-win
+          path: dsh-plugin-whale-pet/lib/whale-pet-win.exe
+          if-no-files-found: error
+  package:
+    needs: windows
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+      - uses: actions/download-artifact@v4
+        with:
+          name: whale-win
+          path: dsh-plugin-whale-pet/lib
+      - name: Verify both desktop programs and package contents
+        run: |
+          lipo lib/whale-pet-mac -verify_arch arm64 x86_64
+          test -x lib/whale-pet-mac
+          test -s lib/whale-pet-win.exe
+          npm pack --ignore-scripts
+          tar -tzf ./*.tgz > "$RUNNER_TEMP/manifest"
+          for file in lib/whale-pet-win.exe lib/whale-pet-mac companion/image-worker.cjs companion/mac-binary.mjs; do
+            grep -Fx "package/$file" "$RUNNER_TEMP/manifest"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: whale-pet-dual
+          path: dsh-plugin-whale-pet/*.tgz
+          if-no-files-found: error

@@ -1,4 +1,20 @@
-# Whale Desktop Pal · 鲸鱼娘桌面伙伴角色卡
+# 鲸鱼娘桌面伙伴
+
+**想让鲸鱼娘跟着任务工作？** 安装 [动态桌宠插件](dsh-plugin-whale-pet/README.md)，选择含有 `dsh-plugin-whale-pet/package.json` 的子目录。仓库根目录只提供静态角色卡。两个插件可以单独使用。
+
+![鲸鱼娘作画](dsh-plugin-whale-pet/docs/skill-paint.gif)
+
+在克隆后的仓库根目录运行以下命令。建议使用 Node.js 24 和 pnpm。
+
+```sh
+cd dsh-plugin-whale-pet
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+在 DSH 桌面端的「插件 → 添加插件 → 本地目录」选择刚构建的子目录。右键鲸鱼娘打开鲸鱼信箱。没有看到角色时，在「设置 → 鲸鱼娘桌面伙伴 → 桌面伙伴外观」点击「显示并移回主屏」。内置动作无需生图账户。
+
+## 只查看角色设定
 
 DeepSeek Harness（DSH）的桌面伙伴角色卡插件。当前版本提供一张角色卡。在 DSH 的「插件 → 已安装插件」中打开「鲸鱼娘桌面伙伴角色卡」，即可查看角色三视图和服饰细节。
 

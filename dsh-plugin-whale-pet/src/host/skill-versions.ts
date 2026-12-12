@@ -69,7 +69,7 @@ export async function skillVersions(root: string, id: string, inherited?: string
   async function item(token: string, meta: Awaited<ReturnType<typeof manifest>>, source = dir) {
     const prompt = await prompts(source, meta.promptHash)
     const url = 'api/whale-pet/version-sheet?' + new URLSearchParams({id:meta.id, token, revision:revision(meta)})
-    return {token, ...prompt, base:meta.base, pack:{...checkSpec(meta), origin:meta.origin, original:!!meta.originalHash, url}}
+    return {token, ...prompt, base:meta.base, pack:{...checkSpec(meta, meta.origin === 'upload'), origin:meta.origin, original:!!meta.originalHash, url}}
   }
   const candidates = []
   for (const name of await names(dir)) {

@@ -55,6 +55,13 @@ window.whale = {
     post('menu', p)
   }),
   closePet: () => send('close-pet'),
+  navigate: id => send('navigate/' + encodeURIComponent(id)),
+  dock: (side,reset) => post('dock',{side,reset}),
+  drop: () => new Promise(resolve=>{
+    window.addEventListener('whale-edge',e=>resolve(e.detail),{once:true})
+    post('drop')
+  }),
+  reportTrial: (id, failed) => send('trial/' + encodeURIComponent(id) + '/' + (failed ? 'failed' : 'desktop')).catch(console.warn),
   wake: () => send('wake').catch(console.warn),
   dismiss: (id) => send('dismiss/' + encodeURIComponent(id)),
   preferences: (p) => send('preferences', p).catch(console.warn),

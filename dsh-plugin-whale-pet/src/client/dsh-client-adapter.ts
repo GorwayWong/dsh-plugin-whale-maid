@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Pet, prefs, setPrefs } from './pet/Pet'
 import { Settings, type Call } from './Settings'
 import type { Pack, WorkNotice } from '../core/model'
+import { emptyInbox, type Navigate } from './pet/Mailbox'
 const call: Call = async (path, data, signal) => {
   const carrier = (
     globalThis as { __DSH_TRANSPORT__?: { fetch?: typeof fetch } }
@@ -22,11 +23,31 @@ const call: Call = async (path, data, signal) => {
   }
   return response.json()
 }
+const reportTrial = (id:string, failed:boolean) => {
+  void call('action',{op:'trial-result',id,result:failed?'failed':'web'}).catch(console.warn)
+}
 const wake = () => { void call('action', { op: 'wake' }).catch(console.warn) }
 function isDesktopClient() {
   return '__DSH_HOST_PATHS__' in window || /Electron\//.test(navigator.userAgent)
 }
-function Overlay() {
+type Workspace={openSession:(id:string)=>unknown}
+export async function navigateMail(workspace: Workspace|undefined, request:{id:string}|{token:string}, open:(panel:string)=>void) {
+  const result=await call('action',{op:'resolve-mail',...request})
+  if(result.ignored)return
+  if(result.expired)throw Error('这件事已处理，请刷新信箱。')
+  if(result.panel){ open(result.panel); return }
+  if(!result.session || !workspace?.openSession) throw Error('当前会话不可用，请在 DSH 会话列表查看。')
+  await workspace.openSession(result.session)
+  window.focus()
+}
+type Bridge={
+  update:(v:typeof emptyInbox)=>void
+  navigate:Navigate
+  claim:(token:string)=>Promise<void>
+}
+function Overlay({bridge}:{bridge:Bridge}) {
+  const [inbox,setInbox]=useState(emptyInbox)
+  const [error,setError]=useState('')
   const [packs, setPacks] = useState<Pack[]>([]),
     [closed, setClosed] = useState(false),
     [external, setExternal] = useState(false),
@@ -35,17 +56,18 @@ function Overlay() {
     [hostFullscreen, setHostFullscreen] = useState(
       () => document.documentElement.dataset.fullscreen === 'true',
     ),
+    [trial,setTrial] = useState<string>(),
     [action, setAction] = useState('idle'),
     [notice, setNotice] = useState<WorkNotice | null>(null)
   useEffect(() => {
     const ctrl = new AbortController()
+    const claims=new Map<string,ReturnType<typeof setTimeout>>()
     let timer: ReturnType<typeof setTimeout>,
       after = -1,
       last = ''
     const desktop = isDesktopClient()
-    let syncPreferences = desktop
     const sync = (ev: Event) => {
-      if (syncPreferences && !(ev as CustomEvent).detail?.remote)
+      if (!(ev as CustomEvent).detail?.remote)
         void call(
           'action',
           { op: 'preferences', value: prefs() },
@@ -82,22 +104,30 @@ function Overlay() {
           setExternal(!!update.desktopReady)
           setWindowsMode(update.windowsNative ? (update.windowsFullscreen ? 'fullscreen' : 'window') : null)
         }
-        syncPreferences = desktop || !!update.desktopReady || !!update.companionConnected
-        if (syncPreferences) {
-          if (update.preferences) setPrefs(update.preferences, true)
-          else if (update.desktopReady || update.companionConnected)
-            await call(
-              'action',
-              { op: 'preferences', value: prefs() },
-              ctrl.signal,
-            )
-        }
+        if (update.preferences) setPrefs(update.preferences, true)
+        else if (after===-1) await call('action',{op:'preferences',value:prefs()},ctrl.signal)
         after = update.revision
+        setTrial(update.trial)
         setAction(update.action)
         setNotice(update.notice ?? null)
+        setInbox(update.inbox??emptyInbox)
+        bridge.update(update.inbox??emptyInbox)
+        if(update.uiRequest && !claims.has(update.uiRequest)){
+          const token=update.uiRequest
+          // Give the desktop shell the first chance to consume its native request.
+          // A browser-only profile can also be paired with a companion.
+          claims.set(token,setTimeout(()=>{
+            claims.delete(token)
+            if(!ctrl.signal.aborted) void bridge.claim(token).catch(e=>setError(e.message))
+          },desktop?0:document.hasFocus()?180:500))
+        }
         if (!ctrl.signal.aborted) void poll()
       } catch {
-        if (!ctrl.signal.aborted) timer = setTimeout(poll, 1600)
+        if (!ctrl.signal.aborted) {
+          setInbox(old=>({...old,offline:true}))
+          bridge.update({...emptyInbox,offline:true})
+          timer = setTimeout(poll, 1600)
+        }
       }
     }
     void poll()
@@ -107,19 +137,22 @@ function Overlay() {
       window.removeEventListener('blur', focus)
       window.removeEventListener('whale-pet-preferences', sync)
       ctrl.abort()
+      claims.forEach(id=>clearTimeout(id))
       clearTimeout(timer)
     }
   }, [])
-  if (closed) return null
-  if (external && !(hostFullscreen && (windowsMode === null || (windowsMode === 'fullscreen' && focused)))) return null
-  return React.createElement(Pet, {
+  const banner = error ? React.createElement('button',{style:{position:'fixed',bottom:25,right:15,zIndex:2147482001,pointerEvents:'auto'},onClick:()=>setError('')},error+' ×') : null
+  if (closed) return banner
+  if (external && !(hostFullscreen && (windowsMode === null || (windowsMode === 'fullscreen' && focused)))) return banner
+  return React.createElement(React.Fragment, null, banner, React.createElement(Pet, {
     packs,
-    action,
+    action, trial, reportTrial,
+    inbox, navigate:bridge.navigate,
     notice,
     onWake: wake,
     onClose: () => call('action', {op:'close-pet'}),
     onDismiss: (id: string) => call('action', { op: 'dismiss-notice', id }),
-  })
+  }))
 }
 interface Slots {
   inject(name: string, fn: () => unknown): void
@@ -128,10 +161,40 @@ interface Slots {
     component: React.ComponentType,
   ): unknown
 }
-export const inject = ['slots']
-export function apply(ctx: { slots: Slots }) {
+export const inject = ['slots','uiWorkspace']
+export function apply(ctx: { slots: Slots; uiWorkspace?:Workspace }) {
+  let current=emptyInbox
+  const listeners=new Set<()=>void>()
+  let show:((panel:string)=>void)|undefined
+  const panel=(value:string)=>{window.focus(); show?.(value)}
+  const bridge:Bridge={
+    update(v){current=v;listeners.forEach(fn=>fn())},
+    navigate:async id=>{
+      if(['settings','workshop','inbox'].includes(id)) return panel(id)
+      await navigateMail(ctx.uiWorkspace,{id},panel)
+    },
+    claim:token=>navigateMail(ctx.uiWorkspace,{token},panel)
+  }
+  function Section({close,initial}:{close?:()=>void;initial?:string}) {
+    const inbox=React.useSyncExternalStore(fn=>{listeners.add(fn);return ()=>listeners.delete(fn)},()=>current)
+    return React.createElement(Settings,{call,initial,inbox,
+      navigate:async id=>{await bridge.navigate(id);close?.()},
+      macDesktop:isDesktopClient() && /Mac/i.test(navigator.platform)})
+  }
+  function Surface(){
+    const [page,setPage]=useState('')
+    const ref=React.useRef<HTMLDialogElement>(null)
+    useEffect(()=>{show=setPage;return ()=>{show=undefined}},[])
+    useEffect(()=>{if(page)ref.current?.showModal()},[page])
+    const close=()=>setPage('')
+    return React.createElement(React.Fragment,null,React.createElement(Overlay,{bridge}),
+      page&&React.createElement('dialog',{ref,onClose:close,'aria-label':'桌宠设置',className:'whale-sheet',
+        style:{width:'min(640px,90vw)',maxHeight:'85vh',overflow:'auto',padding:0,border:'none',borderRadius:16,background:'Canvas',color:'CanvasText'}},
+        React.createElement('button',{onClick:close,style:{float:'right'},'aria-label':'关闭设置'},'×'),
+        React.createElement(Section,{close,initial:page,key:page})))
+  }
   ctx.slots.inject('shell.overlay', () =>
-    ctx.slots.register({ name: 'shell.overlay', id: 'whale-pet' }, Overlay),
+    ctx.slots.register({ name: 'shell.overlay', id: 'whale-pet' }, Surface),
   )
   ctx.slots.inject('settings.section', () =>
     ctx.slots.register(
@@ -141,7 +204,7 @@ export function apply(ctx: { slots: Slots }) {
         order: 65,
         label: () => '鲸鱼娘桌面伙伴',
       },
-      () => React.createElement(Settings, { call, macDesktop: isDesktopClient() && /Mac/i.test(navigator.platform) }),
+      Section,
     ),
   )
 }

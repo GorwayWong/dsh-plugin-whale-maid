@@ -1,19 +1,25 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Pet, prefs, setPrefs, type PetMenuChoice } from './pet/Pet'
-import type { Preferences, Pack, WorkNotice } from '../core/model'
+import type { Preferences, Pack, WorkNotice, Inbox } from '../core/model'
 interface Frame {
+  trial?:string
+  inbox?:Inbox
   petClosed?: boolean
   preferences?: Preferences
   action: string
-  packs: Pack[]
+  packs?: Pack[]
   notice?: WorkNotice | null
 }
 declare global {
   interface Window {
     whale: {
+      reportTrial:(id:string,failed:boolean)=>void
       onFrame: (fn: (v: Frame) => void) => () => void
       preferences: (p: Preferences) => void
+      navigate:(id:string)=>Promise<void>
+      dock:(side:string,reset:boolean)=>void
+      drop:()=>Promise<string>
       foot?: (fromTop: number) => void
       menu: (p: Preferences) => Promise<PetMenuChoice | null>
       closePet: () => Promise<void>
@@ -33,7 +39,7 @@ function Desktop() {
     window.addEventListener('whale-pet-preferences', sync)
     const unsubscribe = window.whale.onFrame((next) => {
       if (next.preferences) setPrefs(next.preferences, true)
-      set(next)
+      set(previous => ({...next, packs: next.packs ?? previous.packs}))
     })
     return () => {
       window.removeEventListener('whale-pet-preferences', sync)
@@ -56,9 +62,14 @@ function Desktop() {
   if (frame.petClosed) return null
   return (
     <Pet
-      packs={frame.packs}
+      packs={frame.packs ?? []}
       action={frame.action}
+      trial={frame.trial} reportTrial={window.whale.reportTrial}
       notice={frame.notice}
+      inbox={frame.inbox}
+      navigate={window.whale.navigate}
+      onDock={window.whale.dock}
+      onDrop={window.whale.drop}
       onDismiss={window.whale.dismiss}
       onWake={window.whale.wake}
       onClose={window.whale.closePet}

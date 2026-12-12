@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { macExecutable } from './mac-binary.mjs'
 import { spawn } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -9,7 +10,7 @@ const args = process.argv.slice(2)
 const windows = process.platform === 'win32'
 const native = process.platform === 'darwin'
 const binary = native
-  ? fileURLToPath(new URL('../lib/whale-pet-mac', import.meta.url))
+  ? await macExecutable(fileURLToPath(new URL('../', import.meta.url)))
   : process.env.ELECTRON_BIN || 'electron'
 const preferred = args.find((arg) => /^--host-pid=\d+$/.test(arg))?.slice(11)
 if (windows || (native && !preferred)) {

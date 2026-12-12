@@ -17,7 +17,7 @@ static NSScreen *screenAt(NSPoint point) {
 static NSPoint clampOrigin(NSPoint point, NSScreen *screen, NSSize size, CGFloat bottomInset) {
     NSRect area = screen.visibleFrame;
     return NSMakePoint(MAX(NSMinX(area), MIN(point.x, NSMaxX(area) - size.width)),
-                       MAX(NSMinY(screen.frame) - bottomInset, MIN(point.y, NSMaxY(area) - size.height)));
+                       MAX(NSMinY(area) - bottomInset, MIN(point.y, NSMaxY(area) - size.height)));
 }
 
 // Quartz reports window rectangles in global display coordinates. Read only
@@ -60,6 +60,7 @@ static BOOL displayIsCovered(NSScreen *screen) {
 @property(nonatomic) BOOL petClosed;
 @property(nonatomic, copy) NSString *menuChoice;
 @property(nonatomic) CGFloat bottomInset;
+@property(nonatomic, copy) NSString *dockSide;
 @end
 
 @implementation Companion
@@ -132,13 +133,19 @@ static BOOL displayIsCovered(NSScreen *screen) {
     }
 }
 - (void)displayChanged:(NSNotification *)note {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(refitDisplay) object:nil];
+    [self performSelector:@selector(refitDisplay) withObject:nil afterDelay:0.25];
+}
+- (void)refitDisplay {
     NSRect frame = self.panel.frame;
     NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame) + self.bottomInset/2));
     if (screen && !NSIsEmptyRect(screen.visibleFrame)) {
+        if ([self.dockSide isEqual:@"left"]) frame.origin.x = NSMinX(screen.visibleFrame);
+        if ([self.dockSide isEqual:@"right"]) frame.origin.x = NSMaxX(screen.visibleFrame) - NSWidth(frame);
         NSPoint origin = clampOrigin(frame.origin, screen, frame.size, self.bottomInset);
-        if (!NSEqualPoints(frame.origin, origin)) [self.panel setFrameOrigin:origin];
+        if (!NSEqualPoints(self.panel.frame.origin, origin)) [self.panel setFrameOrigin:origin];
     }
-    [self spaceChanged:note];
+    [self spaceChanged:nil];
 }
 - (void)spaceChanged:(NSNotification *)note {
     [self refreshVisibility];
@@ -191,13 +198,19 @@ static BOOL displayIsCovered(NSScreen *screen) {
         if ([row[1] isEqual:prefs[@"scale"]]) item.state = NSControlStateValueOn;
     }
     resize.submenu = sizes;
-    for (NSArray *row in @[@[@"工作提醒气泡", @"bubbles"], @[@"互动音效", @"sound"], @[@"关闭桌面伙伴", @"close"]]) {
+    BOOL resting = [prefs[@"quietUntil"] doubleValue] > NSDate.date.timeIntervalSince1970 * 1000;
+    for (NSArray *row in @[@[@"鲸鱼信箱",@"inbox"], @[resting ? @"结束休息" : @"安静 30 分钟",@"quiet"],
+          @[[prefs[@"dock"] length] ? @"恢复显示" : @"贴边收起",@"dock"], @[@"专注模式",@"focus"],
+          @[@"工作提醒气泡", @"bubbles"], @[@"互动音效", @"sound"], @[@"动作工坊",@"workshop"],
+          @[@"桌宠设置",@"settings"], @[@"关闭桌面伙伴", @"close"]]) {
         BOOL close = [row[1] isEqual:@"close"];
         if (close) [menu addItem:NSMenuItem.separatorItem];
         NSMenuItem *item = [menu addItemWithTitle:row[0] action:@selector(selectPetItem:) keyEquivalent:@""];
         item.target = self;
         item.representedObject = row[1];
-        if (!close && [prefs[row[1]] boolValue]) item.state = NSControlStateValueOn;
+        if (([row[1] isEqual:@"sound"] || [row[1] isEqual:@"bubbles"] ||
+            ([row[1] isEqual:@"focus"] && [prefs[@"bubbles"] boolValue])) && [prefs[row[1]] boolValue])
+            item.state = NSControlStateValueOn;
     }
     self.menuChoice = nil;
     [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
@@ -215,6 +228,21 @@ static BOOL displayIsCovered(NSScreen *screen) {
         puts("ready"); fflush(stdout);
     } else if ([type isEqual:@"menu"] && [data isKindOfClass:NSDictionary.class]) {
         [self showPetMenu:data];
+    } else if ([type isEqual:@"dock"] && [data isKindOfClass:NSDictionary.class]) {
+        NSRect f = self.panel.frame;
+        BOOL reset = [data[@"reset"] boolValue];
+        self.dockSide = !reset && [data[@"side"] isKindOfClass:NSString.class] ? data[@"side"] : nil;
+        NSScreen *screen = reset ? NSScreen.screens.firstObject : screenAt(NSMakePoint(NSMidX(f), NSMidY(f)));
+        NSRect area = screen.visibleFrame;
+        if (reset) f.origin = NSMakePoint(NSMaxX(area)-NSWidth(f)-24,NSMinY(area)+24);
+        else if ([data[@"side"] isEqual:@"left"]) f.origin.x = NSMinX(area);
+        else if ([data[@"side"] isEqual:@"right"]) f.origin.x = NSMaxX(area)-NSWidth(f);
+        [self.panel setFrameOrigin:clampOrigin(f.origin, screen, f.size, self.bottomInset)];
+    } else if ([type isEqual:@"drop"]) {
+        NSRect f = self.panel.frame, area = screenAt(NSEvent.mouseLocation).visibleFrame;
+        NSString *side = NSMinX(f)-NSMinX(area)<=16 ? @"left" : (NSMaxX(area)-NSMaxX(f)<=16 ? @"right" : @"");
+        NSString *js = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('whale-edge',{detail:'%@'}))",side];
+        [self.view evaluateJavaScript:js completionHandler:nil];
     } else if ([type isEqual:@"closed"] && [data isKindOfClass:NSNumber.class]) {
         self.petClosed = [data boolValue];
         [self refreshVisibility];
@@ -228,10 +256,10 @@ static BOOL displayIsCovered(NSScreen *screen) {
         CGFloat foot = [data doubleValue];
         if (!isfinite(foot) || foot <= 0 || foot > NSHeight(f)) return;
         NSScreen *screen = screenAt(NSMakePoint(NSMidX(f), NSMidY(f) + self.bottomInset/2));
-        CGFloat oldBottom = NSMinY(screen.frame) - self.bottomInset;
+        CGFloat oldBottom = NSMinY(screen.visibleFrame) - self.bottomInset;
         self.bottomInset = NSHeight(f) - foot;
         NSPoint p = f.origin;
-        if (fabs(p.y - oldBottom) <= 1) p.y = NSMinY(screen.frame) - self.bottomInset;
+        if (fabs(p.y - oldBottom) <= 1) p.y = NSMinY(screen.visibleFrame) - self.bottomInset;
         p = clampOrigin(p, screen, f.size, self.bottomInset);
         if (!NSEqualPoints(p, f.origin)) [self.panel setFrameOrigin:p];
     } else if ([type isEqual:@"pass"] && [data isKindOfClass:NSNumber.class]) {

@@ -164,6 +164,9 @@ it('工作提醒跨越休眠，待办处理后收起，只保留最新结果', (
     engine.event({ ...tool, status: 'end' }, 'q')
     expect(engine.snapshot().notice).toBeNull()
     engine.event({ ...turn, status: 'end' })
+    vi.advanceTimersByTime(1499)
+    expect(engine.snapshot().notice).toBeNull()
+    vi.advanceTimersByTime(1)
     expect(engine.snapshot().notice?.kind).toBe('completed')
     const completed = engine.snapshot().notice!
     vi.advanceTimersByTime(4999)
