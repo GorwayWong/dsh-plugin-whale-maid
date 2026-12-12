@@ -1,6 +1,7 @@
 {
   "name": "dsh-plugin-whale-pet",
   "version": "0.2.1",
+  "license": "MIT",
   "author": "GorwayWong",
   "homepage": "https://github.com/GorwayWong/dsh-plugin-whale-maid/tree/main/dsh-plugin-whale-pet#readme",
   "repository": {
@@ -32,6 +33,8 @@
     "locale",
     "cordis.patch.yml",
     "README.md",
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.txt",
     "docs/gallery.png",
     "docs/skill-paint.gif",
     "examples/skill-animation/code-review.png",
