@@ -1,5 +1,8 @@
 name: Build Whale Pet for Windows and macOS
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/whale-pet-0.2.1]
 permissions:
   contents: read
 defaults:
@@ -10,6 +13,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -36,6 +41,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -64,3 +71,27 @@ jobs:
           name: whale-pet-dual
           path: dsh-plugin-whale-pet/*.tgz
           if-no-files-found: error
+
+  publish:
+    needs: package
+    if: github.event_name == 'push' && github.repository == 'GorwayWong/dsh-plugin-whale-maid' && github.ref == 'refs/heads/release/whale-pet-0.2.1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: whale-pet-dual
+          path: dist
+      - name: Record the tested release for Git installation
+        run: |
+          set -eu
+          tar -xzf ../dist/dsh-plugin-whale-pet-0.2.1.tgz --strip-components=1 package/lib
+          test -s lib/host.mjs && test -s lib/client.js
+          test -x lib/whale-pet-mac && test -s lib/whale-pet-win.exe
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f -- lib
+          git commit -m "Package Whale Desktop Pal 0.2.1 for DSH on Windows and macOS"
+          git push origin HEAD:refs/heads/release/whale-pet-0.2.1

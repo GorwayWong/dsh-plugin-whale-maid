@@ -1,6 +1,14 @@
 {
   "name": "dsh-plugin-whale-pet",
   "version": "0.2.1",
+  "author": "GorwayWong",
+  "homepage": "https://github.com/GorwayWong/dsh-plugin-whale-maid/tree/main/dsh-plugin-whale-pet#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/GorwayWong/dsh-plugin-whale-maid.git",
+    "directory": "dsh-plugin-whale-pet"
+  },
+  "keywords": ["dsh-plugin", "deepseek-harness", "desktop-pet", "animation"],
   "type": "module",
   "description": "鲸鱼娘像素桌面伙伴与动效工坊",
   "exports": {
