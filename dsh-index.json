@@ -1,0 +1,39 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Whale Desktop Pal · GorwayWong",
+    "zh": "鲸鱼娘桌面伙伴 · GorwayWong"
+  },
+  "plugins": [
+    {
+      "name": "dsh-plugin-whale-pet",
+      "title": {
+        "en": "Whale Desktop Pal",
+        "zh": "鲸鱼娘桌面伙伴"
+      },
+      "description": {
+        "zh": "像素桌宠用动画显示任务进度。点开鲸鱼信箱，回到等待审批或回复的会话。动画工坊支持上传和试播自定义动作。",
+        "en": "An animated desktop pet for DSH. See task progress, return to sessions waiting for approval or a reply, and preview your own animations."
+      },
+      "icon": "https://raw.githubusercontent.com/GorwayWong/dsh-plugin-whale-maid/f08653e234a62033bdac6b3ce626b640b9b8539d/dsh-plugin-whale-pet/assets/anchors/whale_pixel_master.png",
+      "author": "GorwayWong",
+      "homepage": "https://github.com/GorwayWong/dsh-plugin-whale-maid/tree/main/dsh-plugin-whale-pet#readme",
+      "repository": {
+        "url": "https://github.com/GorwayWong/dsh-plugin-whale-maid",
+        "directory": "dsh-plugin-whale-pet"
+      },
+      "versions": [
+        {
+          "version": "0.2.1",
+          "publishTimestamp": 1797102310,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/GorwayWong/dsh-plugin-whale-maid",
+            "commit": "f08653e234a62033bdac6b3ce626b640b9b8539d",
+            "path": "dsh-plugin-whale-pet"
+          }
+        }
+      ]
+    }
+  ]
+}

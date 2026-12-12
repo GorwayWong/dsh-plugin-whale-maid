@@ -30,7 +30,7 @@ Windows 从随包程序复制到版本缓存后运行，以免占用本地构建
 |悬浮层与设置|packages/client/ui-open-in-app/src/client/index.ts，apply；packages/client/ui-settings-models/src/client/index.ts，apply|ctx.slots.inject 后 register 到 shell.overlay 与 settings.section；设置条目使用 id、order、label，组件由 React 渲染。|
 |包资源|packages/client/modules/src/assets.ts，packageAssetReference、PACKAGE_ASSET_EXPORT_TARGET；packages/client/modules/src/index.ts，PACKAGE_ASSET_PATH|导出 ./assets/* 到 ./lib/assets/*，files 包含 lib/assets；URL 为 plugins/<包名>/assets/<编码后的路径>。构建输出内容版本名。用户目录热更新图片经受保护的插件接口提供。|
 |桌面|apps/desktop/src/{main,preload-app,preload-windows,ipc}.ts；website/docs.ts；docs/user/guide/desktop-uninstall-cleanup.zh.md|上述宿主没有给外部 Client 插件注册任意透明置顶窗的契约。macOS 使用独立 AppKit 面板与系统 WebKit 播放器，通过 127.0.0.1 事件流和启动令牌连接宿主。|
-|命名|BRAND_GUIDELINES.zh.md、README.zh.md|社区第三方项目，名称使用 DSH。角色素材来自项目提供的设定图，发布前由发布者核实授权。|
+|命名|BRAND_GUIDELINES.zh.md、README.zh.md|社区第三方项目，名称使用 DSH。项目自有代码、角色设定图和自有动画素材按 MIT 许可证发布。|
 
 
 ## 真机版本差异与数据范围

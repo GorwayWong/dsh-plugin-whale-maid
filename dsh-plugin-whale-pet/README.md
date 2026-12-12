@@ -2,6 +2,19 @@
 
 ## 0.2 使用指南
 
+### 从 DSH「发现」安装
+
+1. 在「插件 → 实验性插件」中启用「自定义插件索引」。
+2. 打开「发现 → 添加索引源」，粘贴下面的完整地址。
+
+   ```text
+   https://raw.githubusercontent.com/GorwayWong/dsh-plugin-whale-maid/main/dsh-index.json
+   ```
+
+3. 搜索「鲸鱼娘桌面伙伴」，核对来源为 `GorwayWong/dsh-plugin-whale-maid` 下的 `dsh-plugin-whale-pet`，点击「安装」并确认。若 DSH 提示重启，请重启后再使用。
+
+这是作者维护的索引。0.2.1 包含 Windows 和 macOS 桌宠程序，无需自行编译。内置动画无需配置生图服务。
+
 ### 资源占用与分发
 
 - Windows 贴边后只绘制静态尾巴，停止逐帧计时。播放时最多缓存 6 张角色位图，按 8 MiB 预算进一步限制张数，至少保留当前帧。顶部提醒独立更新。
@@ -9,7 +22,7 @@
 - 本机构建生成对应系统的原生程序。需要双平台安装包时，在 GitHub Actions 手动运行 `Build Whale Pet for Windows and macOS`，下载 `whale-pet-dual` 内的安装包。流程在 Windows 和 macOS 分别编译，校验两个程序均已入包，不会自动发布。
 - Windows 注册表不可用时仍可使用独立窗口，重新启动将恢复默认位置。
 
-### 使用方法
+### 从源码构建及使用
 
 从上级仓库克隆后，先进入 `dsh-plugin-whale-pet`，再执行下方的安装与构建命令。桌面端选择本目录安装。打开「设置 → 鲸鱼娘桌面伙伴 → 桌面伙伴外观 → 体验一次提醒」可以模拟审批，不会影响实际会话。
 
@@ -126,4 +139,6 @@ DSH API 会随预发布版本变更。当前勘测基线、使用的接口和版
 
 **排障。** 若桌面伙伴未出现，先打开离线预览检查打包，再确认插件装在正在使用的 profile，并用 `dsh web --dump-config` 查找 `whale-pet`。若某个动作包未更新，检查三个文件的完整性和绑定名；损坏的新版本会被隔离，现有 Host 保留最后一次有效版本。若正式生图失败，检查服务是否接受 multipart `image[]` 并返回 `b64_json`，以及错误帧的诊断图。CLI 启动桌面伙伴前需在同一 Host 启用事件流。
 
-本项目是独立社区插件。角色设定图由项目方提供，公开分发前需核实美术素材的使用权。项目级美术 Skill 取自 MIT 许可的 [ABA Games 社区仓库](https://github.com/abagames/agentic-gamedev-skills/tree/212c4533c528dec29b65ace90fa27ed5d184f086/.agents/skills/generating-dot-assets)。本工坊使用 TypeScript 替代该 Skill 中的外部图像后处理命令。
+## 许可证
+
+本项目是独立社区插件。项目自有代码、鲸鱼娘角色设定图和自有动画素材均按 [MIT 许可证](LICENSE) 发布。第三方组件和素材遵循各自的许可证，随包脚本的声明见 [第三方版权说明](THIRD_PARTY_NOTICES.txt)。项目级美术 Skill 取自 MIT 许可的 [ABA Games 社区仓库](https://github.com/abagames/agentic-gamedev-skills/tree/212c4533c528dec29b65ace90fa27ed5d184f086/.agents/skills/generating-dot-assets)。本工坊使用 TypeScript 替代该 Skill 中的外部图像后处理命令。

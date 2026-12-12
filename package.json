@@ -2,6 +2,7 @@
   "name": "dsh-plugin-whale-maid",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Whale Desktop Pal character reference for DeepSeek Harness",
   "repository": {
     "type": "git",

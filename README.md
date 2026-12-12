@@ -1,8 +1,25 @@
 # 鲸鱼娘桌面伙伴
 
-**想让鲸鱼娘跟着任务工作？** 安装 [动态桌宠插件](dsh-plugin-whale-pet/README.md)，选择含有 `dsh-plugin-whale-pet/package.json` 的子目录。仓库根目录只提供静态角色卡。两个插件可以单独使用。
+[动态桌宠插件](dsh-plugin-whale-pet/README.md) 会随任务进度播放动画，支持从鲸鱼信箱返回会话，还能上传和试播自定义动作。仓库根目录只提供静态角色卡。两个插件可以单独使用。
 
 ![鲸鱼娘作画](dsh-plugin-whale-pet/docs/skill-paint.gif)
+
+## 从 DSH「发现」安装
+
+1. 在「插件 → 实验性插件」中启用「自定义插件索引」。
+2. 打开「发现 → 添加索引源」，粘贴下面的完整地址。
+
+   ```text
+   https://raw.githubusercontent.com/GorwayWong/dsh-plugin-whale-maid/main/dsh-index.json
+   ```
+
+3. 搜索「鲸鱼娘桌面伙伴」，核对来源为 `GorwayWong/dsh-plugin-whale-maid` 下的 `dsh-plugin-whale-pet`，点击「安装」并确认。若 DSH 提示重启，请重启后再使用。
+
+这是作者维护的索引。0.2.1 包含 Windows 和 macOS 桌宠程序，无需自行编译。内置动画无需配置生图服务。
+
+项目自有代码、角色设定图和自有动画素材均按 [MIT 许可证](LICENSE) 发布。第三方组件遵循各自的许可证。
+
+## 从源码构建动态桌宠
 
 在克隆后的仓库根目录运行以下命令。建议使用 Node.js 24 和 pnpm。
 
