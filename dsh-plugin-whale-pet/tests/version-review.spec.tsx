@@ -5,6 +5,8 @@ import {expect, it, vi} from 'vitest'
 import {VersionReview} from '../src/client/VersionReview'
 import {propose} from '../src/core/model'
 
+const unlocked = {busy:false, runExclusive:(fn:()=>Promise<void>)=>fn()}
+
 it('当前版和候选都画出首帧后才能替换，版本冲突后重新预览', async () => {
   Object.assign(globalThis, {IS_REACT_ACT_ENVIRONMENT:true})
   const loads: (() => void)[] = []
@@ -28,7 +30,7 @@ it('当前版和候选都画出首帧后才能替换，版本冲突后重新预�
   const host = document.createElement('div'), root = createRoot(host)
   const apply = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === '保存并使用')!
   try {
-    await act(async () => root.render(<VersionReview call={call as never} id="sample" session="s" changed={vi.fn()}/>))
+    await act(async () => root.render(<VersionReview {...unlocked} call={call as never} id="sample" session="s" changed={vi.fn()}/>))
     expect(apply().disabled).toBe(true)
     await act(() => loads[0]())
     expect(apply().disabled).toBe(true)
@@ -46,7 +48,7 @@ it('首次打开某个 Skill 时分别解释三种动画的空状态', async () 
   const host = document.createElement('div'), root = createRoot(host)
   const call = vi.fn(async () => ({revision:'',candidates:[]}))
   try {
-    await act(async () => root.render(<VersionReview call={call} id="sample" session="" changed={vi.fn()}/>))
+    await act(async () => root.render(<VersionReview {...unlocked} call={call} id="sample" session="" changed={vi.fn()}/>))
     expect(host.querySelector('[aria-label="官方默认动画"]')?.textContent).toContain('暂时没有官方动画')
     expect(host.querySelector('[aria-label="我的动画"]')?.textContent).toContain('复制对话指令')
     expect(host.querySelector('[aria-label="我的上一版"]')?.textContent).toContain('下次替换')
@@ -64,7 +66,7 @@ it('打开确认框和保留作品都不会删除；确认放弃只删除选中�
   const button = (text:string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent === text)!
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null)
   try {
-    await act(async () => root.render(<VersionReview call={call} id="sample" session="s" changed={changed}/>))
+    await act(async () => root.render(<VersionReview {...unlocked} call={call} id="sample" session="s" changed={changed}/>))
     const select = host.querySelector('select')!
     await act(() => {select.value='1'; select.dispatchEvent(new Event('change',{bubbles:true}))})
     const dialog = host.querySelector('dialog')!

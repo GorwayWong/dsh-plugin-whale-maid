@@ -71,9 +71,12 @@ function AnimationChoices({versions, decide, busy, preferred}: {versions:Version
     </section>}
   </>
 }
-export function VersionReview({call, session, id, changed, preferred}: {call:Call;session:string;id:string;changed:(message?:string)=>void;preferred?:string}) {
+export function VersionReview({call, session, id, changed, preferred, busy, runExclusive}: {
+  call:Call; session:string; id:string; changed:(message?:string)=>void; preferred?:string
+  busy:boolean; runExclusive:(fn:()=>Promise<void>)=>Promise<void>
+}) {
   const [versions,setVersions] = useState<Versions>()
-  const [attempt,refresh] = useState(0), [busy,setBusy] = useState(false), [message,status] = useState('')
+  const [attempt,refresh] = useState(0), [message,status] = useState('')
   useEffect(() => {
     const ctrl = new AbortController()
     void call('action',{op:'versions', session,id},ctrl.signal).then(value => {
@@ -83,7 +86,6 @@ export function VersionReview({call, session, id, changed, preferred}: {call:Cal
   },[call,session,id,attempt])
   async function decide(op:string, selected:string) {
     if (!versions) return
-    setBusy(true)
     try {
       if (op === 'trial-draft') {
         status('正在等待鲸鱼显示第一帧…')
@@ -96,11 +98,12 @@ export function VersionReview({call, session, id, changed, preferred}: {call:Cal
       const uploaded = versions.candidates?.find(v=>v.token===selected)?.pack.origin === 'upload'
       if (result.done) changed(op === 'discard' ? (uploaded ? '已放弃这次上传的动画。' : '已放弃这次生成的动画。') : undefined)
       else { setVersions(undefined); refresh(n => n+1); status('当前动画已变化，请重新查看预览。') }
-    } catch { status('操作失败，请刷新版本后重试。') } finally { setBusy(false) }
+    } catch { status('操作失败，请刷新版本后重试。') }
   }
   return <div className="wp-stack">
     {message && <small role="status">{message}</small>}
-    {versions ? <AnimationChoices key={versions.revision} preferred={preferred} versions={versions} decide={decide} busy={busy}/>
+    {versions ? <AnimationChoices key={versions.revision} preferred={preferred} versions={versions}
+      decide={(op, token) => runExclusive(() => decide(op, token))} busy={busy}/>
       : !message && <p role="status">正在读取动画…</p>}
     <button disabled={busy} onClick={() => {status('');setVersions(undefined);refresh(n => n+1)}}>刷新动画</button>
   </div>

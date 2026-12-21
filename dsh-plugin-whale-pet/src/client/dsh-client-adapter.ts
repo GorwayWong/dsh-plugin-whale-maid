@@ -64,6 +64,7 @@ function Overlay({bridge}:{bridge:Bridge}) {
     const claims=new Map<string,ReturnType<typeof setTimeout>>()
     let timer: ReturnType<typeof setTimeout>,
       after = -1,
+      offline = false,
       last = ''
     const desktop = isDesktopClient()
     const sync = (ev: Event) => {
@@ -96,7 +97,9 @@ function Overlay({bridge}:{bridge:Bridge}) {
         )
         if (ctrl.signal.aborted) return
         if (last !== update.catalog || after === -1) {
-          setPacks(await call('catalog', undefined, ctrl.signal))
+          const catalog = await call('catalog', undefined, ctrl.signal)
+          if (ctrl.signal.aborted) return
+          setPacks(catalog)
           last = update.catalog
         }
         setClosed(!!update.petClosed)
@@ -106,12 +109,17 @@ function Overlay({bridge}:{bridge:Bridge}) {
         }
         if (update.preferences) setPrefs(update.preferences, true)
         else if (after===-1) await call('action',{op:'preferences',value:prefs()},ctrl.signal)
-        after = update.revision
+        if (ctrl.signal.aborted) return
         setTrial(update.trial)
         setAction(update.action)
-        setNotice(update.notice ?? null)
-        setInbox(update.inbox??emptyInbox)
-        bridge.update(update.inbox??emptyInbox)
+        // Long-poll timeouts return the same revision with fresh object identities.
+        if (offline || after !== update.revision) {
+          setNotice(update.notice ?? null)
+          setInbox(update.inbox ?? emptyInbox)
+          bridge.update(update.inbox ?? emptyInbox)
+        }
+        offline = false
+        after = update.revision
         if(update.uiRequest && !claims.has(update.uiRequest)){
           const token=update.uiRequest
           // Give the desktop shell the first chance to consume its native request.
@@ -124,8 +132,11 @@ function Overlay({bridge}:{bridge:Bridge}) {
         if (!ctrl.signal.aborted) void poll()
       } catch {
         if (!ctrl.signal.aborted) {
-          setInbox(old=>({...old,offline:true}))
-          bridge.update({...emptyInbox,offline:true})
+          if (!offline) {
+            offline = true
+            setInbox(old=>({...old,offline:true}))
+            bridge.update({...emptyInbox,offline:true})
+          }
           timer = setTimeout(poll, 1600)
         }
       }

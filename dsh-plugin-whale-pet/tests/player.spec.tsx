@@ -66,6 +66,90 @@ it('播放器将 8 FPS 分镜的每帧延长到 150ms，隐藏页面暂停，单
   }
 })
 
+it('本地预览调速复用同一张图片，切换文件后使用新图片', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  vi.spyOn(document,'hidden','get').mockReturnValue(false)
+  const draw = vi.fn(), requests:string[] = []
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(() =>
+    ({drawImage:draw,clearRect:vi.fn()}) as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('Image',class {
+    complete = false
+    naturalWidth = 128
+    naturalHeight = 64
+    onload?:()=>void
+    get src() { return this.url }
+    url = ''
+    set src(url:string) { this.url=url; requests.push(url); this.complete=true; this.onload?.() }
+  })
+  const root = createRoot(document.createElement('div'))
+  const show = (url:string,fps:number) => act(()=>root.render(<Player scale={3} pack={{
+    ...builtins[0],id:'upload-preview',url,origin:'upload',original:true,frames:2,loops:0,
+    fps,durationsMs:[1000/fps,1000/fps],
+  }}/>))
+  try {
+    await show('blob:first',8)
+    await show('blob:first',20)
+    expect(requests).toEqual(['blob:first'])
+    expect(draw.mock.calls[0][0]).toBe(draw.mock.calls[1][0])
+    await vi.advanceTimersByTimeAsync(50)
+    expect(draw).toHaveBeenCalledTimes(3)
+    await show('blob:second',20)
+    expect(requests).toEqual(['blob:first','blob:second'])
+    expect(draw.mock.calls[3][0]).not.toBe(draw.mock.calls[0][0])
+  } finally {
+    await act(()=>root.unmount())
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
+it('只预加载待机和交互，后台切换动作不请求图片或误报加载失败', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT',true)
+  const requests:string[] = []
+  const draw = vi.fn(), fail = vi.fn(), ready = vi.fn()
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockImplementation(() =>
+    ({drawImage:draw,clearRect:vi.fn()}) as unknown as CanvasRenderingContext2D)
+  vi.stubGlobal('Image',class {
+    complete=false
+    naturalWidth=256
+    onload?:()=>void
+    set src(url:string) { this.complete=true; requests.push(url); this.onload?.() }
+  })
+  const packs = ['idle','interact_pet','interact_drag','wait_approval','wait_reply'].map(id=>({
+    ...builtins[0],id,url:id+'.png',origin:'codex' as const,loops:0,
+  }))
+  const root = createRoot(document.createElement('div'))
+  const show = (i:number) => act(()=>root.render(
+    <Player pack={packs[i]} scale={3} warmPacks={packs} onFailure={fail} onFrameReady={ready}/>
+  ))
+  try {
+    await show(0)
+    expect(requests).toEqual(['idle.png','interact_pet.png','interact_drag.png'])
+    await show(3)
+    expect(requests.at(-1)).toBe('wait_approval.png')
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await show(4)
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(requests).toHaveLength(4)
+    expect(fail).not.toHaveBeenCalled()
+    expect(draw).toHaveBeenCalledTimes(2)
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(requests.slice(4)).toEqual(['wait_reply.png','idle.png','interact_pet.png','interact_drag.png'])
+    expect(ready).toHaveBeenCalledTimes(3)
+  } finally {
+    await act(()=>root.unmount())
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
+})
+
 it('原画按完整源帧绘制，同时沿用 192px 的默认显示尺寸', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const context = { clearRect: vi.fn(), drawImage: vi.fn(), imageSmoothingEnabled: false }

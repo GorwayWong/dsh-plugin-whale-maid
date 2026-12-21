@@ -79,6 +79,8 @@ class WindowsPet : Form {
     static readonly int[] bounce = { 0, 3, 4, 2, 0, -2, -1, 0 };
     int bounceIndex;
     readonly System.Windows.Forms.Timer animation = new System.Windows.Forms.Timer();
+    readonly System.Diagnostics.Stopwatch playbackClock = new System.Diagnostics.Stopwatch();
+    FrameTimeline timeline;
     readonly System.Windows.Forms.Timer gesture = new System.Windows.Forms.Timer { Interval = 1200 };
     string mailPose;
     readonly System.Windows.Forms.Timer fullscreenCheck = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -227,9 +229,8 @@ class WindowsPet : Form {
         action = state.action;
         trial = state.trial;
         if (trial != null && trial != lastTrial) {
-            frame = 0;
+            ResetPlayback();
             painted = null;
-            animation.Stop();
         }
         if (!initialized || petClosed != state.petClosed) {
             petClosed = state.petClosed;
@@ -303,7 +304,6 @@ class WindowsPet : Form {
             if (change) {
                 menu.Close();
                 mailMenu.Close();
-                animation.Stop();
                 Hide();
                 ReleaseFrames();
                 pressed = dragging = false;
@@ -326,15 +326,20 @@ class WindowsPet : Form {
         }
         if (change) Console.WriteLine(hide ? "fullscreen" : "window");
     }
-    void ReleaseFrames() {
+    void ResetPlayback() {
         animation.Stop();
+        playbackClock.Reset();
+        timeline = null;
+        frame = 0;
+    }
+    void ReleaseFrames() {
+        ResetPlayback();
         if (surfaces != null) surfaces.Dispose();
         surfaces = null;
         if (header != IntPtr.Zero) DeleteObject(header);
         header = IntPtr.Zero;
         painted = null;
         active = null;
-        frame = 0;
     }
     void Clamp() {
         var center = new Point(location.X + Width / 2, location.Y + Height / 2);
@@ -391,12 +396,44 @@ class WindowsPet : Form {
     }
 
     static readonly Strip tail = new Strip { id = "tail" };
+    // Timer callbacks may arrive late. Resolve the current pose directly, even
+    // after several missed loops, instead of accumulating a delay on every tick.
+    sealed class FrameTimeline {
+        readonly long[] ends;
+        readonly long period;
+        readonly int loops;
+        public int FirstDelay { get { return (int)ends[0]; } }
+
+        public FrameTimeline(Strip strip, int count) {
+            ends = new long[count];
+            loops = strip.loops;
+            var delays = strip.durationsMs;
+            bool timed = delays != null && delays.Length == count;
+            for (int i = 0; i < count; i++) {
+                period += Math.Max(1, timed ? delays[i] : strip.frameMs);
+                ends[i] = period;
+            }
+        }
+
+        public int FrameAt(long elapsed, out int remaining) {
+            if (loops > 0 && elapsed / period >= loops) {
+                remaining = 0;
+                return ends.Length - 1;
+            }
+            long position = elapsed % period;
+            int index = 0;
+            while (position >= ends[index]) index++;
+            remaining = (int)(ends[index] - position);
+            return index;
+        }
+    }
+
     // Only the active strip owns a decoder. Bound native pixels as well as the
     // number of handles. Repeated poses in a short clip share the same bitmap.
     sealed class FrameCache : IDisposable {
         const int Budget = 8 * 1024 * 1024;
         readonly Dictionary<int, IntPtr> frames = new Dictionary<int, IntPtr>();
-        readonly Queue<int> order = new Queue<int>();
+        int replaceable, unique;
         readonly Strip strip;
         readonly int pixels, capacity;
         readonly bool original;
@@ -413,7 +450,8 @@ class WindowsPet : Form {
             this.size = size;
             Tail = tail;
             Count = tail ? 1 : strip.frameOrder == null ? strip.frames : strip.frameOrder.Length;
-            capacity = Math.Max(1, Math.Min(6, Budget / (size.Width * size.Height * 4)));
+            long frameBytes = (long)size.Width * size.Height * 4;
+            capacity = (int)Math.Max(1, Math.Min(48, Budget / frameBytes));
             original = strip.original || strip.file != null && Path.GetFileName(strip.file).Contains("-original-");
         }
         public void Prepare(WindowsPet owner, int start) {
@@ -433,13 +471,17 @@ class WindowsPet : Form {
             if (Count < 1 || columns < 1 || sheet.Width != sheet.Height * columns ||
                 sheet.RawFormat.Guid != ImageFormat.Png.Guid)
                 throw new InvalidDataException("动作条格式或尺寸错误");
+            unique = Count;
             if (strip.frameOrder != null) {
-                foreach (int index in strip.frameOrder)
+                var poses = new HashSet<int>();
+                foreach (int index in strip.frameOrder) {
                     if (index < 0 || index >= columns) throw new InvalidDataException("动作帧超出图像范围");
+                    poses.Add(index);
+                }
+                unique = poses.Count;
             }
-            if (Count <= capacity) {
+            if (Count <= 6 && unique <= capacity) {
                 for (int i = 0; i < Count; i++) Get(i);
-                CloseSheet();
             } else Get(start);
         }
         public IntPtr Get(int position) {
@@ -447,9 +489,10 @@ class WindowsPet : Form {
             IntPtr handle;
             if (frames.TryGetValue(index, out handle)) return handle;
             if (frames.Count >= capacity) {
-                int expired = order.Dequeue();
-                DeleteObject(frames[expired]);
-                frames.Remove(expired);
+                // FIFO misses every frame of a sequential loop larger than the
+                // cache. Keep the first slots warm and stream through the last.
+                DeleteObject(frames[replaceable]);
+                frames.Remove(replaceable);
             }
             using (var bitmap = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb)) {
                 using (var g = Graphics.FromImage(bitmap)) {
@@ -462,7 +505,8 @@ class WindowsPet : Form {
                 handle = bitmap.GetHbitmap(Color.FromArgb(0));
             }
             frames.Add(index, handle);
-            order.Enqueue(index);
+            replaceable = index;
+            if (frames.Count == unique) CloseSheet();
             return handle;
         }
         void CloseSheet() {
@@ -475,7 +519,6 @@ class WindowsPet : Form {
             CloseSheet();
             foreach (var handle in frames.Values) DeleteObject(handle);
             frames.Clear();
-            order.Clear();
         }
     }
 
@@ -522,7 +565,7 @@ class WindowsPet : Form {
         try {
             if (rebuild) {
                 next = new FrameCache(strip, pixels, dimensions, Docked);
-                next.Prepare(this, same ? frame % next.Count : 0);
+                next.Prepare(this, same ? frame : 0);
             }
             UpdateHeader(dimensions.Width);
         } catch (Exception e) {
@@ -535,7 +578,7 @@ class WindowsPet : Form {
         if (rebuild) {
             if (surfaces != null) surfaces.Dispose();
             surfaces = next;
-            if (!same) { animation.Stop(); frame = 0; }
+            if (!same) ResetPlayback();
             active = Docked ? null : strip;
             Size = dimensions;
         }
@@ -544,7 +587,9 @@ class WindowsPet : Form {
         if (Location != location) Location = location;
         Present();
         if ((!same || (trial != null && trial != lastTrial)) && surfaces.Count > 1) {
-            SetFrameDelay();
+            timeline = new FrameTimeline(active, surfaces.Count);
+            animation.Interval = timeline.FirstDelay;
+            playbackClock.Restart();
             animation.Start();
         }
         return true;
@@ -642,7 +687,7 @@ class WindowsPet : Form {
     }
     void Present() {
         if (full || surfaces == null) return;
-        var old = SelectObject(dc, surfaces.Get(frame % surfaces.Count));
+        var old = SelectObject(dc, surfaces.Get(frame));
         if (header != IntPtr.Zero) {
             var previous = SelectObject(headerDC, header);
             BitBlt(dc, 0, 0, Width, margin, headerDC, 0, 0, 0x00CC0020); // SRCCOPY
@@ -661,27 +706,35 @@ class WindowsPet : Form {
         presented = UpdateLayeredWindow(Handle, IntPtr.Zero, ref visual, ref dimensions, dc, ref origin, 0, ref blend, 2);
         SelectObject(dc, old);
     }
-    void SetFrameDelay() {
-        var delays = active.durationsMs;
-        animation.Interval = Math.Max(1, delays != null && delays.Length == surfaces.Count
-            ? delays[frame % surfaces.Count] : active.frameMs);
-    }
     void Advance() {
-        if (full || surfaces == null || surfaces.Tail) return;
-        if (active.loops > 0 && frame + 1 >= active.loops * surfaces.Count) {
-            animation.Stop();
-            if (interaction == "interact_pet") { interaction = null; RefreshFrames(); }
-            return;
+        if (!animation.Enabled || full || timeline == null) return;
+        long elapsed = playbackClock.ElapsedMilliseconds;
+        int remaining = RenderAt(elapsed);
+        if (remaining > 0)
+            animation.Interval = (int)Math.Max(1, remaining - (playbackClock.ElapsedMilliseconds - elapsed));
+    }
+    int RenderAt(long elapsed) {
+        int remaining;
+        int next = timeline.FrameAt(elapsed, out remaining);
+        try {
+            if (frame != next) {
+                frame = next;
+                Present();
+            }
         }
-        frame = active.loops == 0 ? (frame + 1) % surfaces.Count : frame + 1;
-        if (active.durationsMs != null) SetFrameDelay();
-        try { Present(); }
         catch (Exception e) {
             if (!ImageFailure(e)) throw;
             failed.Add(active);
             ReleaseFrames();
             RefreshFrames();
+            return 0;
         }
+        if (remaining == 0) {
+            animation.Stop();
+            playbackClock.Stop();
+            if (interaction == "interact_pet") { interaction = null; RefreshFrames(); }
+        }
+        return remaining;
     }
 
     protected override void OnMouseDown(MouseEventArgs e) {

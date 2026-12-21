@@ -63,6 +63,22 @@ it('detects grids, row offsets, sequence order, frame budgets and invalid header
   expect(uploadSide(6)).toBe(1024)
 })
 
+it.each([9, 11])('Codex 8 × %i 图集按动作取有效帧，手动分格保留完整列宽', async rows => {
+  const png = PNG.sync.write(new PNG({ width:1536, height:208*rows }))
+  const source = await inspectFiles([new File([new Uint8Array(png)], 'pet.png')], new AbortController().signal)
+  const grid = source.grid!
+  expect(grid).toEqual({ columns:8, rows, row:1 })
+  for (const [i, count] of [6,8,8,4,5,8,6,6,6,8,8].slice(0, rows).entries()) {
+    expect(layout({ ...source, grid:{ ...grid, row:i+1 } }, 8))
+      .toMatchObject({ count, columns:8, offset:8*i, width:192, height:208 })
+  }
+  expect(layout({ ...source, grid:{ ...grid, frameCount:7 } }, 8).count).toBe(7)
+  expect(() => layout({ ...source, grid:{ ...grid, frameCount:9 } }, 8)).toThrow('有效帧数')
+  expect(() => layout({ ...source, grid:{ ...grid, row:0 } }, 8)).toThrow('48')
+  expect(layout({ ...source, grid:{ ...grid, columns:4 } }, 8).count).toBe(4)
+  expect(layout({ ...source, width:1024 }, 8).count).toBe(8)
+})
+
 it('stages custom colours, persists timing, restores and falls back without applying broken uploads', async () => {
   const root = await mkdtemp(join(tmpdir(), 'whale-upload-'))
   const name = 'demo',

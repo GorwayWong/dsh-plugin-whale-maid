@@ -12,6 +12,13 @@ import { emptyInbox, Mailbox, Signal, Tail, type Navigate } from './Mailbox'
 import { artworkUrl, interactionClip, playbackUrl } from '../artwork'
 
 import type { Preferences } from '../../core/model'
+const warmActions = new Set(['idle', 'interact_pet', 'interact_drag'])
+function stripImage(url: string) {
+  const img = new Image()
+  // The hit mask reads canvas pixels, including on the desktop custom scheme.
+  if (url.startsWith('whale-art:')) img.crossOrigin = 'anonymous'
+  return img
+}
 export const petSizes = [
   { scale: 2, label: '小 · 2×' },
   { scale: 3, label: '标准 · 3×' },
@@ -104,19 +111,32 @@ export function Player({
   const original = !!pack.original || source !== pack.url
   const size = 64 * scale
   const warm = useRef(new Map<string, HTMLImageElement>())
+  const localPreview = useRef<HTMLImageElement | null>(null)
+  const keepWarm = !!warmPacks && warmActions.has(pack.id)
   useEffect(() => {
     const cache = warm.current
-    const urls = new Set<string>()
-    for (const p of warmPacks ?? []) {
-      if (!['idle', 'interact_pet', 'interact_drag','wait_approval','wait_reply'].includes(p.id)) continue
-      const url = playbackUrl(artworkUrl(p.id, p.url))
-      urls.add(url)
-      if (cache.has(url)) continue
-      const img = new Image()
-      img.src = url
-      cache.set(url, img)
+    if (!warmPacks) {
+      cache.clear()
+      return
     }
-    for (const url of cache.keys()) if (!urls.has(url)) cache.delete(url)
+    const urls = new Set(warmPacks.filter(p => warmActions.has(p.id))
+      .map(p => playbackUrl(artworkUrl(p.id, p.url))))
+    const preload = () => {
+      if (document.hidden) {
+        cache.clear()
+        return
+      }
+      for (const url of cache.keys()) if (!urls.has(url)) cache.delete(url)
+      for (const url of urls) {
+        if (cache.has(url)) continue
+        const img = stripImage(url)
+        img.src = url
+        cache.set(url, img)
+      }
+    }
+    preload()
+    document.addEventListener('visibilitychange', preload)
+    return () => document.removeEventListener('visibilitychange', preload)
   }, [warmPacks])
   const held = pack.id === 'interact_drag'
   const wrapper = useRef<HTMLDivElement>(null)
@@ -159,16 +179,18 @@ export function Player({
       frame = 0,
       ready = false
     const url = playbackUrl(source)
-    const cached = warm.current.get(url)
-    const img = cached ?? new Image()
-    // The hit mask reads canvas pixels. Explicit CORS keeps the custom scheme readable.
-    if (!cached && url.startsWith('whale-art:')) img.crossOrigin = 'anonymous'
+    const cache = warm.current
+    // The upload preview changes its timing independently of the Blob URL.
+    if (localPreview.current?.src !== url) localPreview.current = null
+    const cached = cache.get(url) ?? localPreview.current
+    const img = cached ?? stripImage(url)
     const clip = interactionClip(source)
     const hitPaths = new Map<number, string>()
     function draw() {
       clearTimeout(timer)
       if (dead || !ready || document.hidden || !ctx) return
       if (pack.loops && frame >= pack.loops * pack.frames) {
+        dead = true
         onComplete?.()
         return
       }
@@ -222,10 +244,12 @@ export function Player({
       if (dead) return
       dead = true
       clearTimeout(timeout)
-      if (cached) warm.current.delete(url)
+      if (cache.get(url) === img) cache.delete(url)
+      if (localPreview.current === img) localPreview.current = null
       onFailure?.()
     }
-    const timeout = setTimeout(fail, 2500)
+    let timeout: ReturnType<typeof setTimeout>
+    let started = false
     const loaded = () => {
       if (dead || ready) return
       clearTimeout(timeout)
@@ -234,18 +258,32 @@ export function Player({
     }
     img.onerror = fail
     img.onload = loaded
-    if (cached && img.complete && img.naturalWidth) loaded()
-    else if (!cached || img.complete) img.src = url
-    document.addEventListener('visibilitychange', draw)
+    function syncVisibility() {
+      clearTimeout(timer)
+      clearTimeout(timeout)
+      if (document.hidden || dead) return
+      if (keepWarm) cache.set(url, img)
+      if (ready) return draw()
+      timeout = setTimeout(fail, 2500)
+      if (started) return
+      started = true
+      if (url.startsWith('blob:')) localPreview.current = img
+      if (cached && img.complete && img.naturalWidth) loaded()
+      else if (!cached || img.complete) img.src = url
+    }
+    syncVisibility()
+    // Restore the current image before the speculative preloader runs.
+    document.addEventListener('visibilitychange', syncVisibility, true)
     return () => {
       dead = true
       clearTimeout(timeout)
       clearTimeout(timer)
       img.onerror = img.onload = null
-      document.removeEventListener('visibilitychange', draw)
+      document.removeEventListener('visibilitychange', syncVisibility, true)
     }
   }, [
     source,
+    keepWarm,
     original,
     pack.id,
     pack.frames,

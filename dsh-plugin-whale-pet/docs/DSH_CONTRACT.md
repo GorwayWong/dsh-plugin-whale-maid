@@ -1,5 +1,17 @@
 # DSH 插件契约
 
+## 0.3.0-rc.4 回归验证
+
+2026-12-19 在 Windows 使用 [DSH 0.3.0-rc.4](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) 桌面版附带的命令行运行独立 Web 配置。加载本地构建后，目录返回 16 个动作。Edge 首次打开仅请求待机、点击和拖拽图集。依次试播待审批、待回复和成功动作，收到各自首帧回报，试播结束后恢复待机。
+
+- `tests/dsh-rc4.spec.ts` 使用模拟的宿主服务和真实插件入口，覆盖审批与跳转编号失效、后台作业、子代理、定时任务静默完成、动作目录和首帧确认。
+- `tests/overlay.spec.tsx` 覆盖客户端插槽、宿主请求通道、长轮询超时、断线重连、卸载取消及独立窗口接管。
+- `tests/player.spec.tsx` 覆盖按需加载、页面隐藏与恢复、失效图片回调和试播失败回退。
+
+另在隔离环境通过右键菜单打开动作工坊，选择测试技能，导入 [CodingPet 的 xiaobao 图集](https://github.com/leesta24/coding-pet/tree/main/Sources/CodingPet/Resources/Pets/xiaobao)。确认待机行预览为 6 帧、每轮 0.75 秒，上传后生成候选动画并收到试播首帧确认。测试没有替换已绑定动画。
+
+事件测试使用构造的消息，不调用线上模型或执行真实审批。此轮未在 macOS 真机运行。
+
 ## 0.2 信箱、跳转与原生窗口
 
 本次在 DSH 0.3.0-rc.1 的隔离 Web profile 验证了插件加载、右键操作和会话导航。下面的早期勘测记录保留了旧版本的兼容背景。

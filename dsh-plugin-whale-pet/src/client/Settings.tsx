@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { VersionReview } from './VersionReview'
 import { AnimationUpload } from './AnimationUpload'
+import { uploadBase64 } from './animation-import'
 import { ActionPreview, petSizes, prefs, setPrefs } from './pet/Pet'
 import { Mailbox, Signal, emptyInbox, type Navigate } from './pet/Mailbox'
 import { quiet, type Inbox } from '../core/model'
@@ -125,17 +126,29 @@ export function Settings({ call, macDesktop = false, inbox=emptyInbox, navigate,
     const result = await call('action', {op:'preview',id})
     return result.message ?? '未收到试播确认'
   }
-  async function run(fn: () => Promise<void | string>) {
+  // A second event can arrive before React has disabled the controls.
+  const running = useRef(false)
+  async function runExclusive(fn: () => Promise<void>) {
+    if (running.current) return
+    running.current = true
     setBusy(true)
-    status('处理中…')
     try {
-      const message = await fn()
-      status(typeof message === 'string' ? message : '已完成')
-    } catch (error) {
-      status(error instanceof Error ? error.message : '操作失败，请检查生图配置或动效包。')
+      await fn()
     } finally {
+      running.current = false
       setBusy(false)
     }
+  }
+  function run(fn: () => Promise<void | string>) {
+    return runExclusive(async () => {
+      status('处理中…')
+      try {
+        const message = await fn()
+        status(typeof message === 'string' ? message : '已完成')
+      } catch (error) {
+        status(error instanceof Error ? error.message : '操作失败，请检查生图配置或动效包。')
+      }
+    })
   }
   const pack = packs.find((v) => v.id === id) ?? packs.find(v => v.id === 'idle')
   const selected = rows.find(r => r.id === selectedId) ?? rows[0]
@@ -245,13 +258,22 @@ export function Settings({ call, macDesktop = false, inbox=emptyInbox, navigate,
             </>}
         </div>
         {scanState === 'ready' && selected && <>
-          <AnimationUpload key={selected.id} busy={busy} submit={data=>run(async ()=>{
-            const result = await call('action', {op:'upload-animation',session,id:selected.id,...data})
+          <AnimationUpload key={selected.id} busy={busy} submit={({blob,signal,fps,durationsMs})=>run(async ()=>{
+            let png_base64: string
+            try {
+              png_base64 = await uploadBase64(blob, signal)
+            } catch (error) {
+              if (signal.aborted) return ''
+              throw error
+            }
+            if (signal.aborted) return ''
+            const result = await call('action', {op:'upload-animation',session,id:selected.id,fps,durationsMs,png_base64})
             setUploaded(result.token)
             bump(n=>n+1)
             return '已上传，请在「待保存的新动画」中确认。'
           })}/>
           <VersionReview key={[session, selected.id, version].join('/')} preferred={uploaded}
+            busy={busy} runExclusive={runExclusive}
             call={call} session={session} id={selected.id} changed={message => {setUploaded(undefined); status(message ?? ''); bump(n => n + 1)}} />
         </>}
         {scanState === 'ready' && spec && row && selected?.id === row.id && (

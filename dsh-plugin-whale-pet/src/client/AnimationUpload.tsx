@@ -1,8 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { inspectFiles, prepare } from './animation-import'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { codexRowLength, inspectFiles, playbackTiming, prepare, validFps } from './animation-import'
 import { Player } from './pet/Pet'
 
-type Preview = Awaited<ReturnType<typeof prepare>>
+type Sheet = Awaited<ReturnType<typeof prepare>> & { url: string; signal: AbortSignal }
 type Source = Awaited<ReturnType<typeof inspectFiles>>
 
 export function AnimationUpload({
@@ -10,7 +10,7 @@ export function AnimationUpload({
   submit,
 }: {
   busy: boolean
-  submit: (data: { png_base64: string; fps: number; durationsMs: number[] }) => void
+  submit: (data: { blob: Blob; signal: AbortSignal; fps: number; durationsMs: number[] }) => Promise<void>
 }) {
   const [expanded, setExpanded] = useState(false)
   const [files, choose] = useState<File[]>([])
@@ -19,11 +19,19 @@ export function AnimationUpload({
   const [fps, setFps] = useState(8)
   const [maxSide, setMaxSide] = useState(1024)
   const [original, setOriginal] = useState(true)
-  const [preview, setPreview] = useState<Preview>()
+  const [sheet, setSheet] = useState<Sheet>()
   const [error, setError] = useState('')
+  const timed = !!source?.frames.length
+  const invalidRate = !!source && !(timed && original) && !validFps(fps)
+  // Only video sampling changes the pixels when the playback rate changes.
+  const sampleFps = source?.duration ? fps : undefined
+  const preview = useMemo(() => {
+    if (!source || !sheet || invalidRate) return
+    return { ...sheet, ...playbackTiming(source, sheet.count, fps, original) }
+  }, [source, sheet, invalidRate, fps, original])
   function reset() {
     setError('')
-    setPreview(undefined)
+    setSheet(undefined)
   }
   useEffect(() => {
     if (!files.length) return
@@ -43,12 +51,16 @@ export function AnimationUpload({
     return () => ctrl.abort()
   }, [files])
   useEffect(() => {
-    if (!source) return
+    if (!source || !expanded) return
     const ctrl = new AbortController()
+    let url: string | undefined
+    setError('')
     const timer = setTimeout(() => {
-      prepare(source, fps, original, ctrl.signal, maxSide)
+      prepare(source, ctrl.signal, maxSide, sampleFps)
         .then((value) => {
-          if (!ctrl.signal.aborted) setPreview(value)
+          if (ctrl.signal.aborted) return
+          url = URL.createObjectURL(value.blob)
+          setSheet({ ...value, url, signal: ctrl.signal })
         })
         .catch((e) => {
           if (!ctrl.signal.aborted) setError(e.message)
@@ -57,12 +69,16 @@ export function AnimationUpload({
     return () => {
       clearTimeout(timer)
       ctrl.abort()
+      if (url) URL.revokeObjectURL(url)
     }
-  }, [source, fps, original, maxSide])
+  }, [source, sampleFps, maxSide, expanded])
   const grid = source?.grid
-  const timed = !!source?.frames.length
+  const automatic = source && codexRowLength(source)
   return (
-    <details className="wp-upload" onToggle={e => setExpanded(e.currentTarget.open)}>
+    <details className="wp-upload" onToggle={e => {
+      setExpanded(e.currentTarget.open)
+      if (!e.currentTarget.open) setSheet(undefined)
+    }}>
       <summary>上传自己的动画</summary>
       <div className="wp-stack">
         <small>
@@ -94,6 +110,13 @@ export function AnimationUpload({
             {files.length ? '重新选择' : '选择动画文件'}
           </button>
           {!!files.length && (
+            <button type="button" disabled={busy} onClick={() => {
+              reset()
+              setSource(undefined)
+              choose([])
+            }}>清除文件</button>
+          )}
+          {!!files.length && (
             <small>
               {source && source.format + ' · '}
               {source?.files[0].name ?? files[0].name}
@@ -106,7 +129,8 @@ export function AnimationUpload({
         {source && grid && (
           <>
             <small>
-              整张 {source.width} × {source.height} 像素。默认从左到右逐行播放，指定行填 0 可播放全部。
+              整张 {source.width} × {source.height} 像素。指定行从 1 起算，填 0 播放整张（最多 48 帧）。
+              {automatic && ' 已识别 Codex 图集，自动跳过行尾预留格。'}
             </small>
             <div className="wp-actions">
               {(['columns', 'rows', 'row'] as const).map((key, i) => (
@@ -122,11 +146,21 @@ export function AnimationUpload({
                       const next = Number(e.target.value)
                       if (next === grid[key]) return
                       reset()
-                      setSource({ ...source, grid: { ...grid, [key]: next } })
+                      setSource({ ...source, grid: { ...grid, [key]: next, frameCount: undefined } })
                     }}
                   />
                 </label>
               ))}
+              {automatic && <label>
+                有效帧数{' '}
+                <select disabled={busy} value={grid.frameCount ?? ''} onChange={e => {
+                  reset()
+                  setSource({ ...source, grid: { ...grid, frameCount: Number(e.target.value) || undefined } })
+                }}>
+                  <option value="">自动（{automatic} 帧）</option>
+                  {[2,3,4,5,6,7,8].map(n => <option key={n} value={n}>{n} 帧</option>)}
+                </select>
+              </label>}
             </div>
           </>
         )}
@@ -156,10 +190,7 @@ export function AnimationUpload({
                   type="checkbox"
                   checked={original}
                   disabled={busy}
-                  onChange={(e) => {
-                    reset()
-                    setOriginal(e.target.checked)
-                  }}
+                  onChange={(e) => setOriginal(e.target.checked)}
                 />
                 沿用原帧时长
               </label>
@@ -176,7 +207,7 @@ export function AnimationUpload({
                   onChange={(e) => {
                     const next = Number(e.target.value)
                     if (next !== fps) {
-                      reset()
+                      if (source.duration) reset()
                       setFps(next)
                     }
                   }}
@@ -186,8 +217,8 @@ export function AnimationUpload({
             )}
           </div>
         )}
-        {error ? (
-          <p role="alert">{error}</p>
+        {invalidRate || error ? (
+          <p role="alert">{invalidRate ? '帧率请输入 1–30 的整数' : error}</p>
         ) : (
           !!files.length && !preview && <p role="status">正在本地解析动画…</p>
         )}
@@ -230,13 +261,7 @@ export function AnimationUpload({
               <button
                 className="wp-primary"
                 disabled={busy}
-                onClick={() =>
-                  submit({
-                    fps: preview.fps,
-                    durationsMs: preview.durationsMs,
-                    png_base64: preview.url.split(',')[1],
-                  })
-                }
+                onClick={() => submit(preview)}
               >
                 上传为候选动画
               </button>
