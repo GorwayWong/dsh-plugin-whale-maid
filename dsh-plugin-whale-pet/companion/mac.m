@@ -58,6 +58,8 @@ static BOOL displayIsCovered(NSScreen *screen) {
 @property(nonatomic) BOOL testingPointer;
 @property(nonatomic) BOOL ready;
 @property(nonatomic) BOOL petClosed;
+@property(nonatomic) BOOL covered;
+@property(nonatomic) BOOL pageHidden;
 @property(nonatomic, copy) NSString *menuChoice;
 @property(nonatomic) CGFloat bottomInset;
 @property(nonatomic, copy) NSString *dockSide;
@@ -123,13 +125,21 @@ static BOOL displayIsCovered(NSScreen *screen) {
     if (!self.ready) return;
     NSRect frame = self.panel.frame;
     NSScreen *screen = screenAt(NSMakePoint(NSMidX(frame), NSMidY(frame) + self.bottomInset/2));
-    if (self.petClosed || !screen || displayIsCovered(screen)) {
+    BOOL covered = screen && displayIsCovered(screen);
+    if (self.covered != covered) {
+        self.covered = covered;
+        puts(covered ? "covered" : "visible");
+        fflush(stdout);
+    }
+    if (self.petClosed || !screen || covered) {
         self.hover.fireDate = NSDate.distantFuture;
         [self.panel orderOut:nil];
     } else if (!self.panel.visible) {
         [self.panel orderFrontRegardless];
-        self.hover.fireDate = NSDate.date;
-        [self updatePointer];
+        if (!self.pageHidden) {
+            self.hover.fireDate = NSDate.date;
+            [self updatePointer];
+        }
     }
 }
 - (void)displayChanged:(NSNotification *)note {
@@ -154,12 +164,17 @@ static BOOL displayIsCovered(NSScreen *screen) {
     [self performSelector:@selector(refreshVisibility) withObject:nil afterDelay:0.65];
 }
 - (void)windowDidChangeScreen:(NSNotification *)note { [self spaceChanged:note]; }
+// Writing this AppKit property repeatedly wakes the window server even when
+// the pointer is stationary outside the panel.
+- (void)setClickThrough:(BOOL)enabled {
+    if (self.panel.ignoresMouseEvents != enabled) self.panel.ignoresMouseEvents = enabled;
+}
 - (void)updatePointer {
     if (self.testingPointer || !self.panel.visible || NSEvent.pressedMouseButtons) return;
     NSPoint p = NSEvent.mouseLocation;
     NSRect frame = self.panel.frame;
     if (!NSPointInRect(p, frame)) {
-        self.panel.ignoresMouseEvents = YES;
+        [self setClickThrough:YES];
         return;
     }
     NSString *js = [NSString stringWithFormat:
@@ -167,9 +182,9 @@ static BOOL displayIsCovered(NSScreen *screen) {
     self.testingPointer = YES;
     [self.view evaluateJavaScript:js completionHandler:^(id value, NSError *error) {
         self.testingPointer = NO;
-        if (!NSEvent.pressedMouseButtons && NSEqualPoints(p, NSEvent.mouseLocation) &&
+        if (!self.pageHidden && !NSEvent.pressedMouseButtons && NSEqualPoints(p, NSEvent.mouseLocation) &&
             NSEqualRects(frame, self.panel.frame))
-            self.panel.ignoresMouseEvents = error || ![value boolValue];
+            [self setClickThrough:(error || ![value boolValue])];
     }];
 }
 - (void)windowDidMove:(NSNotification *)note {
@@ -226,6 +241,17 @@ static BOOL displayIsCovered(NSScreen *screen) {
         self.ready = YES;
         [self refreshVisibility];
         puts("ready"); fflush(stdout);
+    } else if ([type isEqual:@"page-hidden"] && [data isKindOfClass:NSNumber.class]) {
+        self.pageHidden = [data boolValue];
+        puts(self.pageHidden ? "page-hidden" : "page-visible");
+        fflush(stdout);
+        if (self.pageHidden) {
+            self.hover.fireDate = NSDate.distantFuture;
+            [self setClickThrough:YES];
+        } else if (self.panel.visible && !self.petClosed && !self.covered) {
+            self.hover.fireDate = NSDate.date;
+            [self updatePointer];
+        }
     } else if ([type isEqual:@"menu"] && [data isKindOfClass:NSDictionary.class]) {
         [self showPetMenu:data];
     } else if ([type isEqual:@"dock"] && [data isKindOfClass:NSDictionary.class]) {
@@ -245,6 +271,7 @@ static BOOL displayIsCovered(NSScreen *screen) {
         [self.view evaluateJavaScript:js completionHandler:nil];
     } else if ([type isEqual:@"closed"] && [data isKindOfClass:NSNumber.class]) {
         self.petClosed = [data boolValue];
+        if (self.petClosed) [self savePosition];
         [self refreshVisibility];
     } else if ([type isEqual:@"disconnected"]) {
         // A hidden WKWebView may suspend JS timers during fullscreen or screen sleep.
@@ -263,7 +290,7 @@ static BOOL displayIsCovered(NSScreen *screen) {
         p = clampOrigin(p, screen, f.size, self.bottomInset);
         if (!NSEqualPoints(p, f.origin)) [self.panel setFrameOrigin:p];
     } else if ([type isEqual:@"pass"] && [data isKindOfClass:NSNumber.class]) {
-        if (!NSEvent.pressedMouseButtons) self.panel.ignoresMouseEvents = [data boolValue];
+        if (!self.pageHidden && !NSEvent.pressedMouseButtons) [self setClickThrough:[data boolValue]];
     } else if ([type isEqual:@"move"] && [data isKindOfClass:NSArray.class] && [data count] == 2) {
         NSRect f = self.panel.frame;
         NSPoint p = NSMakePoint(f.origin.x + [data[0] doubleValue], f.origin.y - [data[1] doubleValue]);

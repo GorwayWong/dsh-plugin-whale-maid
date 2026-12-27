@@ -194,14 +194,18 @@ export function Player({
         onComplete?.()
         return
       }
-      // Keep the previous bitmap until the new image can actually be drawn.
-      if (frame === 0) {
-        canvas.width = original ? img.naturalWidth / (clip?.count ?? pack.frames) : 64
-        canvas.height = original ? img.naturalHeight : 64
-      }
+      // Crop in source coordinates. Only the live pet needs a display-sized
+      // backing buffer. Retain the full source resolution in workshop previews.
+      const sw = original ? img.naturalWidth / (clip?.count ?? pack.frames) : 64
+      const sh = original ? img.naturalHeight : 64
+      const limit = hit && original ? Math.ceil(size * (window.devicePixelRatio || 1)) : Infinity
+      const width = Math.min(sw, limit), height = Math.min(sh, limit)
+      if (canvas.width !== width) canvas.width = width
+      if (canvas.height !== height) canvas.height = height
       const w = canvas.width
       const h = canvas.height
       ctx.imageSmoothingEnabled = original
+      if (w < sw) ctx.imageSmoothingQuality = 'high'
       ctx.clearRect(0, 0, w, h)
       const index = clip
         ? clip.frames[frame % clip.frames.length]
@@ -209,10 +213,10 @@ export function Player({
       const zoom = clip?.scale ?? 1
       ctx.drawImage(
         img,
-        index * w,
+        index * sw,
         0,
-        w,
-        h,
+        sw,
+        sh,
         (w - w * zoom) / 2,
         ((h - h * zoom) * 58) / 64,
         w * zoom,
@@ -292,6 +296,7 @@ export function Player({
     pack.loops,
     hit,
     held,
+    size,
     scale,
     playback,
     onComplete,

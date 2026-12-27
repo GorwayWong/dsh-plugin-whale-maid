@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
 import { Pet, Player } from '../src/client/pet/Pet'
-import { builtins } from '../src/core/model'
+import { builtins, mailActions } from '../src/core/model'
 import originals from '../assets/original/manifest.json'
 import { prepareWebSearch } from '../src/client/pet/search-web'
 import { isSleepArtwork, prepareSleep } from '../src/client/pet/sleep'
@@ -348,4 +348,51 @@ it('a failed upload falls back to idle without confirming that frame as a succes
     expect(report).toHaveBeenCalledExactlyOnceWith('request',true)
     expect(ctx.drawImage).toHaveBeenCalled()
   } finally {await act(()=>root.unmount());vi.restoreAllMocks();vi.unstubAllGlobals()}
+})
+
+it('仅预热三个常用动作，首次绘制复用同一张图，缩小画布仍按完整源帧裁切', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('devicePixelRatio', 2)
+  const ctx = {clearRect: vi.fn(), drawImage: vi.fn(), getImageData: () => ({data:new Uint8ClampedArray(16384)})}
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ctx as unknown as CanvasRenderingContext2D)
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+  const requests: string[] = []
+  vi.stubGlobal('Image', class {
+    naturalWidth = 2976
+    naturalHeight = 744
+    complete = false
+    onload?: () => void
+    set src(url:string) {
+      requests.push(url)
+      this.complete = true
+      this.onload?.()
+    }
+  })
+  const packs = [...builtins.map(p => ({...p, original:true, origin:'codex' as const, url:p.id + '.png'})), ...mailActions.map(p => ({...builtins[0], ...p}))]
+  const element = document.createElement('div')
+  const root = createRoot(element)
+  const render = (id:string) => act(() => root.render(
+    <Player pack={packs.find(p => p.id === id)!} scale={2} hit warmPacks={packs}/>
+  ))
+  try {
+    await render('idle')
+    expect(requests.sort()).toEqual(['idle.png','interact_drag.png','interact_pet.png'])
+    const canvas = element.querySelector('canvas')!
+    expect([canvas.width, canvas.height]).toEqual([256,256])
+    await vi.advanceTimersByTimeAsync(300)
+    expect(ctx.drawImage).toHaveBeenCalledWith(expect.anything(),744,0,744,744,0,0,256,256)
+    await render('wait_reply')
+    expect(requests.at(-1)).toContain('wait_reply')
+    await render('idle')
+    expect(requests).toHaveLength(4)
+    vi.stubGlobal('devicePixelRatio', 3)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(canvas.width).toBe(384)
+  } finally {
+    await act(() => root.unmount())
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    vi.useRealTimers()
+  }
 })

@@ -2,7 +2,7 @@ import { Engine } from '../src/host/engine'
 import { PackManager } from '../src/core/packs'
 import { tmpdir } from 'node:os'
 import { describe, it, expect, vi } from 'vitest'
-import { PetFSM, ActionRouter, sanitize } from '../src/core/runtime'
+import { PetFSM, ActionRouter, sanitize, skillPackId } from '../src/core/runtime'
 import { checkBinding } from '../src/core/model'
 const event = {
   sessionId: 'local',
@@ -57,8 +57,27 @@ describe('事件与会话', () => {
     expect(r.route({ ...event, toolName: 'grep', status: 'error' })).toBe(
       'error',
     )
-    r.bindings.push({ ...binding, pluginId: 'b' })
+    r.setBindings([binding, { ...binding, pluginId: 'b' }])
     expect(r.route({ ...event, toolName: 'grep' })).toBe('search_files')
+  })
+  it('重建索引保留专属 Skill，消除过期绑定，同一工具的不同归属保持歧义', () => {
+    const a = { pluginId: 'a', tools: ['grep'], skills: ['review'] }
+    const b = { pluginId: 'b', tools: ['read'], skills: ['review'] }
+    const dedicated = { pluginId: skillPackId('review'), tools: [], skills: ['review'] }
+    const r = new ActionRouter([a, b])
+    expect(r.skillAction('review')).toBeUndefined()
+    expect(r.route({...event, pluginId:'a', toolName:'grep'})).toBe('custom_plugin:a')
+    expect(r.route({...event, pluginId:'b', toolName:'grep'})).toBe('search_files')
+    for (const list of [[dedicated,a,b], [a,dedicated,b], [a,b,dedicated]]) {
+      r.setBindings(list)
+      expect(r.skillAction('review')).toBe('custom_plugin:' + dedicated.pluginId)
+    }
+    r.setBindings([b])
+    expect(r.route({...event, toolName:'grep'})).toBe('search_files')
+    expect(r.skillAction('review')).toBe('custom_plugin:b')
+    r.setBindings([])
+    expect(r.knownSkills.has('review')).toBe(false)
+    expect(r.knownSkills.has('whale-pet-skill-forge')).toBe(true)
   })
   it('多会话、1200ms 驻留、800ms 尾帧缓冲和 300s 休眠', () => {
     const f = new PetFSM(0)
@@ -210,7 +229,7 @@ it.each([
   vi.useFakeTimers()
   const engine = new Engine(new PackManager(tmpdir()))
   try {
-    engine.router.bindings = [{ pluginId: 'review', skills: [], tools: ['review_diff'] }]
+    engine.router.setBindings([{ pluginId: 'review', skills: [], tools: ['review_diff'] }])
     engine.event({ ...event, eventType: 'turn' })
     engine.event({ ...event, toolName: 'bash' }, 'first')
     vi.advanceTimersByTime(1300)
@@ -256,9 +275,9 @@ it('skill 加载后覆盖子工具和结果，结束后恢复仍在运行的能�
   vi.useFakeTimers()
   const engine = new Engine(new PackManager(tmpdir()))
   try {
-    engine.router.bindings = [
+    engine.router.setBindings([
       { pluginId: 'review', skills: ['review'], tools: ['grep'] },
-    ]
+    ])
     const search = { ...event, sessionId: 'other', toolName: 'web_search' }
     const skill = { ...event, toolName: 'skill', skillName: 'review' }
     engine.event(search, 'web')

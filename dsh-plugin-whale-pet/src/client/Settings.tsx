@@ -221,6 +221,7 @@ export function Settings({ call, macDesktop = false, inbox=emptyInbox, navigate,
           <button disabled={busy} onClick={() => run(async () => {
             if (macDesktop) {
               const result = await call('action', { op: 'reopen-mac-pet' })
+              if (result.status === 'fullscreen') return '桌面伙伴已就绪，退出全屏后显示。'
               return result.status === 'already-open' ? '桌面伙伴已经开着了' : '桌面伙伴已重新打开'
             }
             const result = await call('action', { op: 'companion' })

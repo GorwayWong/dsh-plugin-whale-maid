@@ -14,7 +14,7 @@ import {
   type RenderPack,
 } from '../core/model'
 import type { PackManager } from '../core/packs'
-import { assets, digest, skillPackId } from '../forge/forge'
+import { assets, digest } from '../forge/forge'
 import { placeholder } from '../forge/placeholders'
 import { PNG } from 'pngjs'
 // Background progress only gets a short window while the call is still relevant.
@@ -60,12 +60,7 @@ export class Engine {
   refresh(ids: string[]) {
     this.cached = undefined
     this.catalogRevision++
-    this.router.bindings = [...this.manager.entries.values()].map(
-      ({ binding }) => ({ ...binding, skills: binding.skills.filter(name => {
-        const preferred = this.manager.entries.get(skillPackId(name))
-        return !preferred?.binding.skills.includes(name) || preferred.binding.pluginId === binding.pluginId
-      }) }),
-    )
+    this.router.setBindings([...this.manager.entries.values()].map(({ binding }) => binding))
     const id = ids.find((id) => this.manager.entries.has(id))
     if (id) this.preview('custom_plugin:' + id)
     else this.publish()
@@ -246,11 +241,14 @@ export class Engine {
   setPetClosed(closed: boolean) {
     if (this.petClosed === closed) return
     this.petClosed = closed
+    this.bus.emit('pet-closed', closed)
     if (closed) this.cancelTrial()
     this.save()
     this.publish()
   }
   desktopReady = false
+  macCovered = false
+  macPageHidden = false
   private companionConnected = false
   preferences?: Preferences
   setCompanionConnected(connected: boolean) {
@@ -363,7 +361,11 @@ export class Engine {
     return new Promise<string>(finish => {
       const timer = setTimeout(() => {
         if (this.trial?.id !== id) return
-        this.cancelTrial('未收到首帧确认，请检查鲸鱼是否可见后重试')
+        // An in-app overlay can still confirm while the native panel is hidden.
+        let message = '未收到首帧确认，请检查鲸鱼是否可见后重试'
+        if (this.desktopReady && this.macCovered) message = '桌面伙伴正在避让全屏窗口，请退出全屏后重试'
+        else if (this.desktopReady && this.macPageHidden) message = '桌面伙伴当前不可见，动画已暂停，请在窗口可见后重试'
+        this.cancelTrial(message)
         this.publish()
       }, 3000)
       this.trial = {id, action, timer, finish}

@@ -30,6 +30,20 @@ it('waits for matching frame, reports stale/failed/hidden requests and frees dra
     const timeout = engine.tryPlayback('idle')
     await vi.advanceTimersByTimeAsync(3000)
     expect(await timeout).toContain('未收到')
+    engine.setDesktopReady(true)
+    engine.macCovered = true
+    const covered = engine.tryPlayback('idle')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await covered).toContain('全屏')
+    engine.macCovered = false
+    engine.macPageHidden = true
+    const hidden = engine.tryPlayback('idle')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(await hidden).toContain('动画已暂停')
+    // DSH's own fullscreen overlay can still confirm a frame.
+    const overlay = engine.tryPlayback('idle')
+    engine.reportTrial(engine.snapshot().trial, 'web')
+    expect(await overlay).toContain('页面')
     const interrupted = engine.tryPlayback('success')
     engine.wake()
     expect(await interrupted).toContain('中断')

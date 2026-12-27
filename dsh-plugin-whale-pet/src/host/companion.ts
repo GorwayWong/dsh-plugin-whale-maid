@@ -11,7 +11,23 @@ import { homedir } from 'node:os'
 import { isPreferences } from '../core/model'
 import type { Engine } from './engine'
 export function macCompanion(engine: Engine, root: string) {
-  let active: { ready: Promise<void>; stop: () => void } | undefined
+  let active: { ready: Promise<void>; exited: Promise<void>; stop: () => void } | undefined
+  let retiring: Promise<void> | undefined
+  let release: NodeJS.Timeout | undefined
+  // Leave time to persist the window position and coalesce a quick reopen.
+  // Docking, quiet mode and fullscreen occlusion never trigger this event.
+  function onClosed(closed: boolean) {
+    clearTimeout(release)
+    if (!closed || !active) return
+    const closing = active
+    release = setTimeout(() => {
+      if (active !== closing || !engine.petClosed) return
+      retiring = active.exited
+      active.stop()
+    }, 600)
+    release.unref()
+  }
+  engine.bus.on('pet-closed', onClosed)
   let binary: Promise<string> | undefined
   let disposed = false
   return {
@@ -21,7 +37,9 @@ export function macCompanion(engine: Engine, root: string) {
         binary = undefined
         throw error
       }))
-      if (disposed) throw Error('桌面伙伴插件已关闭')
+      // Never let an old child's close handler reset a replacement's ready state.
+      if (retiring) await retiring
+      if (disposed || engine.petClosed) throw Error('桌面伙伴已关闭')
       if (active) {
         await active.ready
         return 'already-open'
@@ -30,13 +48,30 @@ export function macCompanion(engine: Engine, root: string) {
         stdio: ['ignore', 'pipe', 'inherit'],
       })
       const lines = createInterface({ input: child.stdout })
+      const exited = new Promise<void>(resolve => child.once('close', () => {
+        active = undefined
+        retiring = undefined
+        engine.macCovered = false
+        engine.macPageHidden = false
+        engine.setDesktopReady(false)
+        resolve()
+      }))
       const ready = new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => {
           reject(Error('桌面伙伴启动超时'))
           child.kill()
         }, 15000)
         lines.on('line', (line) => {
-          if (line !== 'ready' || disposed) return
+          if (disposed || retiring) return
+          if (line === 'covered' || line === 'visible') {
+            engine.macCovered = line === 'covered'
+            return
+          }
+          if (line === 'page-hidden' || line === 'page-visible') {
+            engine.macPageHidden = line === 'page-hidden'
+            return
+          }
+          if (line !== 'ready') return
           clearTimeout(timeout)
           engine.setDesktopReady(true)
           resolve()
@@ -44,17 +79,17 @@ export function macCompanion(engine: Engine, root: string) {
         child.once('error', reject)
         child.once('close', () => {
           clearTimeout(timeout)
-          active = undefined
-          engine.setDesktopReady(false)
           reject(Error('桌面伙伴窗口已退出'))
         })
       })
-      active = { ready, stop: () => child.kill() }
+      active = { ready, exited, stop: () => child.kill() }
       await ready
       return 'opened'
     },
     stop() {
       disposed = true
+      clearTimeout(release)
+      engine.bus.off('pet-closed', onClosed)
       active?.stop()
     },
   }

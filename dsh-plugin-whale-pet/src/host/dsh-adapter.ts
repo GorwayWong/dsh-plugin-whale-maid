@@ -407,16 +407,13 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
       }
     }
     const note = (ex: Execution, status: 'start' | 'end' | 'error' | 'cancel', questionPending = false) => {
-      const skills = new Set(
-        [workshopSkill, ...engine.router.bindings.flatMap((v) => v.skills)],
-      )
       const e = sanitize(
         engine.session(ex.agent?.session.id ?? 'global'),
         ex.name,
         ex.arguments,
         status,
         new Set([ex.name]),
-        skills,
+        engine.router.knownSkills,
       )
       if (questionPending) e.questionPending = true
       engine.event(e, ex.callId)
@@ -799,7 +796,7 @@ export function apply(ctx: Context, options: { companion?: boolean } = {}) {
             const wasClosed = engine.petClosed
             engine.setPetClosed(false)
             const status = await macWindow.open()
-            return Response.json({ status: wasClosed ? 'opened' : status })
+            return Response.json({ status: engine.macCovered ? 'fullscreen' : wasClosed ? 'opened' : status })
           }
           case 'companion':
             engine.setPetClosed(false)

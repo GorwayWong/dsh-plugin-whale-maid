@@ -39,7 +39,7 @@ export function sanitize(
   args: unknown,
   status: PetEvent['status'],
   known: Set<string>,
-  skills: Set<string>,
+  skills: Pick<ReadonlySet<string>, 'has'>,
 ): PetEvent {
   const a =
     args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
@@ -78,16 +78,41 @@ export function sanitize(
   return e
 }
 export class ActionRouter {
-  constructor(public bindings: Binding[] = []) {}
+  // A null owner represents a collision. Never attribute a shared tool to
+  // whichever pack happened to be scanned first.
+  private readonly tools = new Map<string, string | null>()
+  private readonly plugins = new Map<string, string | null>()
+  private readonly skills = new Map<string, string | null>()
+
+  constructor(bindings: readonly Binding[] = []) {
+    this.setBindings(bindings)
+  }
+  get knownSkills(): Pick<ReadonlySet<string>, 'has'> {
+    return this.skills
+  }
+  setBindings(bindings: readonly Binding[]) {
+    this.tools.clear()
+    this.plugins.clear()
+    this.skills.clear()
+    for (const {pluginId, tools, skills} of bindings) {
+      this.plugins.set(pluginId, this.plugins.has(pluginId) ? null : pluginId)
+      for (const tool of tools)
+        this.tools.set(tool, this.tools.has(tool) ? null : pluginId)
+      for (const name of skills) {
+        const owner = this.skills.get(name)
+        if (owner === undefined) this.skills.set(name, pluginId)
+        else {
+          const preferred = skillPackId(name)
+          this.skills.set(name, owner === preferred || pluginId === preferred ? preferred : null)
+        }
+      }
+    }
+    this.skills.set(workshopSkill, null)
+  }
   skillAction(name?: string) {
     if (name === workshopSkill) return 'skill_paint'
-    if (!name) return undefined
-    const matches = this.bindings.filter((binding) =>
-      binding.skills.includes(name),
-    )
-    const dedicated = matches.length > 1 && matches.find(binding => binding.pluginId === skillPackId(name))
-    if (dedicated) return 'custom_plugin:' + dedicated.pluginId
-    if (matches.length === 1) return 'custom_plugin:' + matches[0].pluginId
+    const owner = name && this.skills.get(name)
+    if (owner) return 'custom_plugin:' + owner
   }
   route(e: PetEvent): string {
     if (e.status === 'error') return 'error'
@@ -95,12 +120,10 @@ export class ActionRouter {
       return e.status === 'end' ? 'success' : 'thinking'
     const skill = this.skillAction(e.skillName)
     if (skill) return skill
-    const matches = this.bindings.filter(
-      (b) =>
-        b.pluginId === e.pluginId ||
-        (e.toolName && b.tools.includes(e.toolName)),
-    )
-    if (matches.length === 1) return 'custom_plugin:' + matches[0].pluginId
+    const plugin = e.pluginId ? this.plugins.get(e.pluginId) : undefined
+    const tool = e.toolName ? this.tools.get(e.toolName) : undefined
+    const owner = plugin === undefined ? tool : tool === undefined || plugin === tool ? plugin : null
+    if (owner) return 'custom_plugin:' + owner
     const name = e.toolName ?? ''
     if (
       name === 'git_ops' ||

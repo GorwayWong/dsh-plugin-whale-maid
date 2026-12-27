@@ -12,6 +12,9 @@ async function send(path, data) {
 window.whale = {
   onFrame(fn) {
     const stream = new EventSource('events')
+    const visibility = () => post('page-hidden', document.hidden)
+    document.addEventListener('visibilitychange', visibility)
+    visibility()
     let reconnecting = false
     let packs = [],
       closed = false,
@@ -47,7 +50,10 @@ window.whale = {
         post('disconnected')
       }
     }
-    return () => stream.close()
+    return () => {
+      document.removeEventListener('visibilitychange', visibility)
+      stream.close()
+    }
   },
   foot: (fromTop) => post('foot', fromTop),
   menu: (p) => new Promise(resolve => {
