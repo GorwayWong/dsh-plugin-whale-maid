@@ -4,7 +4,7 @@
 
 ![鲸鱼娘作画](dsh-plugin-whale-pet/docs/skill-paint.gif)
 
-## 从 DSH「发现」安装
+## 安装动态桌宠
 
 1. 在「插件 → 实验性插件」中启用「自定义插件索引」。
 2. 打开「发现 → 添加索引源」，粘贴下面的完整地址。
@@ -15,7 +15,9 @@
 
 3. 搜索「鲸鱼娘桌面伙伴」，核对来源为 `GorwayWong/dsh-plugin-whale-maid` 下的 `dsh-plugin-whale-pet`，点击「安装」并确认。若 DSH 提示重启，请重启后再使用。
 
+<!-- whale-install -->
 这是作者维护的索引。0.2.1 包含 Windows 和 macOS 桌宠程序，无需自行编译。内置动画无需配置生图服务。
+<!-- /whale-install -->
 
 项目自有代码、角色设定图和自有动画素材均按 [MIT 许可证](LICENSE) 发布。第三方组件遵循各自的许可证。
 
