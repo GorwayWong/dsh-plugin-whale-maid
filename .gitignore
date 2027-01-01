@@ -1,6 +1,5 @@
 .DS_Store
 .references/
 .memsearch/
-.serena/
 node_modules/
 *.tgz
